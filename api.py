@@ -9,13 +9,17 @@ from pydantic import BaseModel, Field\nfrom cineforge_agent import plan_prompt, 
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
 
 def backend_status():
-    # Keep the API lightweight in bridge mode; load model dependencies only for local inference.
+    endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
+    cuda=False
     try:
-        from model_pipeline import backend_status as _backend_status
-        return _backend_status()
-    except Exception as exc:
-        return {"endpoint_configured": False, "error": str(exc)[:300]}
-
+        import torch
+        cuda=torch.cuda.is_available()
+    except Exception:
+        pass
+    return {"backend":"hosted_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable"),
+            "endpoint_configured":bool(endpoint),"cuda_available":cuda,
+            "hint":("Hosted inference endpoint configured." if endpoint else
+                    ("Local CUDA GPU detected." if cuda else "Configure HF_ENDPOINT_URL or deploy on a CUDA host."))}
 app = FastAPI(title="CineForge Video API", version="1.3.0")
 executor = ThreadPoolExecutor(max_workers=1)
 submitted = {}
