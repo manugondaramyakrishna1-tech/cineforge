@@ -138,7 +138,8 @@ def get_queue(): return queue_snapshot()
 
 @app.get("/health")
 def health():
-    report=gpu_report(); report["backend"]=backend_status(); return report
+    # Lightweight health check: avoid loading torch/model modules during a proxy health request.
+    return {"status":"ok","service":"CineForge Video API","bridge":bridge_status()}
 
 @app.post("/jobs",status_code=202)
 def create_job(request:GenerateRequest):
