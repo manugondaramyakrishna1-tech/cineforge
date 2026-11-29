@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, status as agent_status
+from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
 
 def backend_status():
@@ -154,7 +154,7 @@ def health():
     # Lightweight health check: avoid loading torch/model modules during a proxy health request.
     return {"status":"ok","service":"CineForge Video API","bridge":bridge_status()}
 
-@app.post("/prompt/expand")\ndef expand_prompt(payload: dict):\n    try:\n        return enhance_prompt(str(payload.get("prompt","")),str(payload.get("style","cinematic")))\n    except ValueError as exc:\n        raise HTTPException(status_code=400,detail=str(exc))\n\n@app.post("/storyboard")
+@app.post("/prompt/expand")\ndef expand_prompt(payload: dict):\n    try:\n        return enhance_prompt(str(payload.get("prompt","")),str(payload.get("style","cinematic")))\n    except ValueError as exc:\n        raise HTTPException(status_code=400,detail=str(exc))\n\n@app.post("/storyboard/enhance")\ndef enhance_storyboard(payload: dict):\n    try:\n        return enhance_scene_prompts(payload.get("scenes",[]),str(payload.get("style","cinematic")))\n    except (ValueError,TypeError) as exc:\n        raise HTTPException(status_code=400,detail=str(exc))\n\n@app.post("/storyboard")
 def storyboard(payload: dict):
     try:
         return create_storyboard(str(payload.get("prompt","")),int(payload.get("duration",15)))
