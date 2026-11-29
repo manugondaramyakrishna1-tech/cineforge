@@ -99,7 +99,7 @@ def gpu_report():
     except Exception as exc:
         return {"status":"ok","cuda_available":False,"torch_version":None,"cuda_build":None,
                 "gpu":None,"memory":None,"device_count":0,
-                "runtime_hint":"PyTorch is not installed on the API host; use the free GPU bridge worker.",
+                "runtime_hint":"PyTorch is not installed on this host. Automatic generation requires a compatible compute runtime.",
                 "nvidia_smi":{"available":False,"output":str(exc)[:500]}}
     available=torch.cuda.is_available()
     result={"status":"ok","cuda_available":available,"torch_version":str(torch.__version__),
@@ -192,7 +192,7 @@ def runtime_diagnostics():
 def create_job(request:GenerateRequest):
     info=backend_status()
     if not info.get("endpoint_configured") and not info.get("cuda_available"):
-        raise HTTPException(status_code=503,detail="No inference backend is available. Configure HF_ENDPOINT_URL or run this API on a CUDA host. A separate Colab worker is not required.")
+        raise HTTPException(status_code=503,detail="Video generation is unavailable on this server. Connect a supported managed inference runtime or deploy on compatible GPU compute; no separate worker interface is required.")
     try:
         plan=plan_prompt(request.prompt)
     except ValueError as exc:
@@ -241,7 +241,7 @@ def bridge_claim(authorization: str = Header(default="")):
         queued=sorted((j for j in jobs.values() if j["status"]=="queued"),key=lambda j:j["created_at"])
         if not queued: return {"job":None}
         job=queued[0]
-        job.update(status="running",stage="GPU notebook claimed job",progress=1,started_at=now(),updated_at=now())
+        job.update(status="running",stage="Automatic runtime claimed job",progress=1,started_at=now(),updated_at=now())
         snapshot=dict(job)
     persist(snapshot)
     return {"job":{"job_id":snapshot["job_id"],"prompt":snapshot["prompt"],"settings":snapshot["settings"]}}
@@ -280,7 +280,7 @@ def bridge_fail(job_id: str, payload: dict, authorization: str = Header(default=
     with lock:
         if job_id not in jobs: raise HTTPException(404,detail="Job not found")
         if jobs[job_id]["status"]!="running": raise HTTPException(409,detail="Job is not running")
-    update_job(job_id,status="failed",stage="GPU notebook failed",error=str(payload.get("error","Generation failed"))[:1000])
+    update_job(job_id,status="failed",stage="Automatic runtime failed",error=str(payload.get("error","Generation failed"))[:1000])
     return {"job_id":job_id,"status":"failed"}
 
 @app.get("/jobs")
