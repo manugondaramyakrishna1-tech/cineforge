@@ -141,17 +141,30 @@ def health():
     # Lightweight health check: avoid loading torch/model modules during a proxy health request.
     return {"status":"ok","service":"CineForge Video API","bridge":bridge_status()}
 
+@app.get("/backend/status")
+def inference_status():
+    info=backend_status()
+    info["bridge_is_optional"]=True
+    info["bridge_worker_required"]=False
+    return info
+
 @app.post("/jobs",status_code=202)
 def create_job(request:GenerateRequest):
-    report=gpu_report()
-    bridge_enabled=bool(os.getenv("CINEFORGE_FREE_GPU_BRIDGE_TOKEN"))
-    if not report["cuda_available"] and not backend_status()["endpoint_configured"] and not bridge_enabled: raise HTTPException(status_code=503,detail=report["runtime_hint"]+" Configure the free GPU bridge token or hosted endpoint.")
+    info=backend_status()
+    if not info.get("endpoint_configured") and not info.get("cuda_available"):
+        raise HTTPException(status_code=503,detail="No inference backend is available. Configure HF_ENDPOINT_URL or run this API on a CUDA host. A separate Colab worker is not required.")
+    try:
+        plan=plan_prompt(request.prompt)
+    except ValueError as exc:
+        raise HTTPException(status_code=400,detail=str(exc))
+    planned_request=request.copy(update={"prompt":plan.prompt})
     job_id=str(uuid.uuid4()); stamp=now()
     settings=request.model_dump() if hasattr(request,"model_dump") else request.dict()
-    j={"job_id":job_id,"prompt":request.prompt,"status":"queued","created_at":stamp,"updated_at":stamp,"output":None,"error":None,"settings":settings,"progress":0,"stage":"Queued","started_at":None,"elapsed_seconds":0}
+    settings["style"]=plan.style
+    j={"job_id":job_id,"prompt":plan.prompt,"status":"queued","created_at":stamp,"updated_at":stamp,"output":None,"error":None,"settings":settings,"progress":0,"stage":"Queued","started_at":None,"elapsed_seconds":0}
     with lock: jobs[job_id]=j
     persist(j)
-    if not bridge_enabled: submitted[job_id]=executor.submit(worker,job_id,request)
+    submitted[job_id]=executor.submit(worker,job_id,planned_request)
     return {"job_id":job_id,"status":"queued","status_url":f"/jobs/{job_id}"}
 
 
