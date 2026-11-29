@@ -11,16 +11,24 @@ MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
 
 def backend_status():
     endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
-    cuda=False
+    cuda=False; torch_version=None; cuda_build=None; device_name=None
     try:
         import torch
+        torch_version=str(torch.__version__); cuda_build=torch.version.cuda
         cuda=torch.cuda.is_available()
+        if cuda: device_name=torch.cuda.get_device_name(0)
     except Exception:
         pass
-    return {"backend":"hosted_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable"),
-            "endpoint_configured":bool(endpoint),"cuda_available":cuda,
-            "hint":("Hosted inference endpoint configured." if endpoint else
-                    ("Local CUDA GPU detected." if cuda else "Configure HF_ENDPOINT_URL or deploy on a CUDA host."))}
+    backend="hosted_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable")
+    if endpoint:
+        hint="Endpoint URL is configured; connectivity and model compatibility are checked only when a generation is attempted."
+    elif cuda:
+        hint="CUDA device detected. Model loading and generation still need a runtime test."
+    else:
+        hint="No inference backend detected. CPU-only mode is not enabled for this video model because it may exhaust host memory or stall."
+    return {"backend":backend,"endpoint_configured":bool(endpoint),"cuda_available":cuda,
+            "device_name":device_name,"torch_version":torch_version,"cuda_build":cuda_build,
+            "hint":hint,"runtime_mode":"endpoint" if endpoint else ("cuda" if cuda else "diagnostic-only")}
 app = FastAPI(title="CineForge Video API", version="1.3.0")
 executor = ThreadPoolExecutor(max_workers=1)
 submitted = {}
@@ -165,7 +173,12 @@ def runtime_diagnostics():
         packages={name:bool(importlib.util.find_spec(name)) for name in ("torch","diffusers","transformers","accelerate")}
     except Exception as exc:
         packages={"diagnostic_error":str(exc)[:300]}
-    info.update({"model_id":MODEL_ID,"packages":packages,"generation_ready":bool(info.get("endpoint_configured") or info.get("cuda_available")),"bridge_required":False})
+    ready=bool(info.get("endpoint_configured") or info.get("cuda_available"))
+    info.update({"model_id":MODEL_ID,"packages":packages,"generation_ready":ready,"bridge_required":False,
+        "runtime_manager":{"mode":info.get("runtime_mode"),"automatic_detection":True,
+        "safe_cpu_fallback":False,"status":"ready_for_test" if ready else "no_compute_backend",
+        "next_action":"Attempt a short test generation to verify the configured backend." if ready else "This host has no GPU or inference endpoint. Choose a compatible compute host or endpoint; the manager will not silently attempt heavy CPU generation."},
+        "limitations":["Detection does not start or provision GPU hardware.","A configured endpoint is not verified until a generation succeeds.","This model is not considered CPU-ready on the current host."]})
     return info
 
 @app.post("/jobs",status_code=202)
