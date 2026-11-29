@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from cineforge_agent import plan_prompt, status as agent_status
+from cineforge_agent import plan_prompt, create_storyboard, status as agent_status
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
 
 def backend_status():
@@ -153,6 +153,13 @@ def get_queue(): return queue_snapshot()
 def health():
     # Lightweight health check: avoid loading torch/model modules during a proxy health request.
     return {"status":"ok","service":"CineForge Video API","bridge":bridge_status()}
+
+@app.post("/storyboard")
+def storyboard(payload: dict):
+    try:
+        return create_storyboard(str(payload.get("prompt","")),int(payload.get("duration",15)))
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(status_code=400,detail=str(exc))
 
 @app.get("/backend/status")
 def inference_status():
