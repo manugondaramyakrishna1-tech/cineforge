@@ -26,7 +26,7 @@ def backend_status():
         hint="CUDA device detected. Model loading and generation still need a runtime test."
     else:
         hint="No inference backend detected. CPU-only mode is not enabled for this video model because it may exhaust host memory or stall."
-    return {"backend":backend,"endpoint_configured":bool(endpoint),"cuda_available":cuda,
+    return {"backend":backend,"endpoint_configured":bool(endpoint),"endpoint_auth_configured":bool(os.getenv("HF_TOKEN","").strip()),"cuda_available":cuda,
             "device_name":device_name,"torch_version":torch_version,"cuda_build":cuda_build,
             "hint":hint,"runtime_mode":"endpoint" if endpoint else ("cuda" if cuda else "diagnostic-only")}
 app = FastAPI(title="CineForge Video API", version="1.3.0")
