@@ -21,8 +21,13 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
     if token: headers["Authorization"]="Bearer "+token
     payload={"inputs":prompt,"parameters":{"model_id":model_id,"num_frames":num_frames,
              "num_inference_steps":steps,"guidance_scale":guidance,"seed":seed}}
-    response=requests.post(endpoint,json=payload,headers=headers,timeout=900)
-    response.raise_for_status()
+    try:
+        response=requests.post(endpoint,json=payload,headers=headers,timeout=(20,900))
+    except requests.RequestException as exc:
+        raise RuntimeError(f"Managed inference connection failed: {exc}") from exc
+    if response.status_code >= 400:
+        detail=response.text[:800] if response.text else response.reason
+        raise RuntimeError(f"Managed inference returned HTTP {response.status_code}: {detail}")
     content_type=response.headers.get("content-type","").lower()
     if "json" in content_type:
         data=response.json()
@@ -31,7 +36,7 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
         if encoded.startswith("data:"): encoded=encoded.split(",",1)[1]
         content=base64.b64decode(encoded)
     else: content=response.content
-    if not content or len(content)<128: raise RuntimeError("Endpoint returned an empty or invalid video response.")
+    if not content or len(content)<128: raise RuntimeError("Managed inference returned an empty or invalid video response.")\n    if content[:4] == b"<htm" or content[:5].lower() == b"<html":\n        raise RuntimeError("Endpoint returned an HTML page instead of video bytes. Check the endpoint URL and authentication.")
     with open(output_path,"wb") as out: out.write(content)
     return output_path
 
