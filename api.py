@@ -149,8 +149,23 @@ def health():
 @app.get("/backend/status")
 def inference_status():
     info=backend_status()
+    info["model_id"]=MODEL_ID
     info["bridge_is_optional"]=True
     info["bridge_worker_required"]=False
+    info["generation_ready"]=bool(info.get("endpoint_configured") or info.get("cuda_available"))
+    info["checks"]={"api":"online","model_runtime":"configured" if info["generation_ready"] else "not available"}
+    info["limitations"]=["The model is not confirmed loaded until a generation job runs.","A compatible inference runtime is required; this status check does not imply a clip can be generated on this host."]
+    return info
+
+@app.get("/runtime/diagnostics")
+def runtime_diagnostics():
+    info=backend_status()
+    try:
+        import importlib.util
+        packages={name:bool(importlib.util.find_spec(name)) for name in ("torch","diffusers","transformers","accelerate")}
+    except Exception as exc:
+        packages={"diagnostic_error":str(exc)[:300]}
+    info.update({"model_id":MODEL_ID,"packages":packages,"generation_ready":bool(info.get("endpoint_configured") or info.get("cuda_available")),"bridge_required":False})
     return info
 
 @app.post("/jobs",status_code=202)
