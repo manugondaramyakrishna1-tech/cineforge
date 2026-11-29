@@ -274,4 +274,4 @@ def download_video(job_id:str):
     return FileResponse(path,media_type="video/mp4",filename=f"cineforge-{job_id}.mp4")
 
 @app.get("/",include_in_schema=False)
-def mobile_frontend(): return FileResponse("mobile.html",media_type="text/html")
+def mobile_frontend(): return FileResponse("mobile.html",media_type="text/html",headers={"Cache-Control":"no-store, no-cache, must-revalidate, max-age=0","Pragma":"no-cache","Expires":"0"})
