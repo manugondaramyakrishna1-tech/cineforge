@@ -68,3 +68,20 @@ def enhance_prompt(raw_prompt: str, style: str = "cinematic"):
     look=presets.get(style,presets["cinematic"])
     subject=raw.rstrip(".")
     return {"original":raw,"enhanced":f"{subject}. Visual direction: {look}. Camera: smooth, purposeful movement; avoid abrupt motion. Lighting: consistent and motivated by the scene. Composition: clear focal subject with readable foreground, midground, and background. Continuity: preserve subject identity, environment, and visual details across frames. Output: silent video, no narration, no soundtrack, no captions or text overlays.","style":style,"enhancer":"transparent rule-based prompt structuring; not an LLM"}
+
+
+def enhance_scene_prompts(scenes, style="cinematic"):
+    """Expand scene prompts with differentiated shot cues and continuity guidance."""
+    if not isinstance(scenes,list) or not scenes:
+        raise ValueError("Storyboard has no scenes to enhance.")
+    shots=["wide establishing view, gentle push-in","medium framing, smooth lateral tracking","close detail, subtle camera drift","wide closing composition, gradual pull-back"]
+    out=[]
+    for i,s in enumerate(scenes):
+        if not isinstance(s,dict): continue
+        raw=str(s.get("prompt","")).strip()
+        if len(raw)<3: continue
+        if "Visual direction:" not in raw:
+            raw += f". Shot direction: {shots[i%len(shots)]}. Style: {style}. Keep lighting and subject appearance consistent with preceding scenes; natural motion, clear composition, no text, no audio."
+        out.append({"prompt":raw,"duration":max(1,int(s.get("duration",5))),"camera":shots[i%len(shots)]})
+    if not out: raise ValueError("No valid scene prompts found.")
+    return {"scenes":out,"enhancer":"rule-based scene prompt structuring; no LLM"}
