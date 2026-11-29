@@ -50,3 +50,21 @@ def create_storyboard(raw_prompt: str, total_seconds: int = 15):
         scene=f"{raw}. {beats[i]}. {shots[i]}. Maintain visual continuity, consistent subject appearance, coherent lighting, natural motion."
         scenes.append({"prompt":scene,"duration":d,"camera":shots[i],"beat":beats[i]})
     return {"title":raw[:80],"total_seconds":total,"scenes":scenes,"planner":"rule-based storyboard planner (no external AI model)"}
+
+
+def enhance_prompt(raw_prompt: str, style: str = "cinematic"):
+    """Deterministic prompt structuring; does not call an LLM."""
+    raw=(raw_prompt or "").strip()
+    if len(raw)<3: raise ValueError("Enter a prompt first.")
+    style=(style or "cinematic").lower()
+    presets={
+      "cinematic":"cinematic film look, natural depth, deliberate composition, subtle camera movement",
+      "anime":"anime visual language, expressive staging, fluid motion, coherent character design",
+      "documentary":"observational documentary style, authentic environmental detail, restrained camera movement",
+      "dream":"dreamlike atmosphere, soft transitions in light, poetic visual composition",
+      "neon":"neon-lit atmosphere, vivid contrast, reflective surfaces, controlled camera motion",
+      "minimal":"clean composition, restrained palette, uncluttered frame, subtle movement"
+    }
+    look=presets.get(style,presets["cinematic"])
+    subject=raw.rstrip(".")
+    return {"original":raw,"enhanced":f"{subject}. Visual direction: {look}. Camera: smooth, purposeful movement; avoid abrupt motion. Lighting: consistent and motivated by the scene. Composition: clear focal subject with readable foreground, midground, and background. Continuity: preserve subject identity, environment, and visual details across frames. Output: silent video, no narration, no soundtrack, no captions or text overlays.","style":style,"enhancer":"transparent rule-based prompt structuring; not an LLM"}
