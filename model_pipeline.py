@@ -1,4 +1,4 @@
-"""Local CUDA or configured Hugging Face hosted endpoint text-to-video pipeline."""
+"""Local CUDA or managed endpoint text-to-video pipeline."""
 import os, base64, requests
 import torch
 from diffusers import CogVideoXPipeline
@@ -8,14 +8,33 @@ MODEL_ID = "THUDM/CogVideoX-2b"
 
 def backend_status():
     endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
-    return {"backend":"huggingface_endpoint" if endpoint else "local_cuda",
+    return {"backend":"managed_endpoint" if endpoint else "local_cuda",
             "endpoint_configured":bool(endpoint),"cuda_available":torch.cuda.is_available(),
-            "hint":("Configured endpoint can run remotely." if endpoint else
-                    "No HF_ENDPOINT_URL configured; local CUDA is required.")}
+            "hint":("Managed endpoint configured; test generation verifies compatibility." if endpoint else
+                    "No endpoint configured; local CUDA is required.")}
+
+def _extract_video(response):
+    content_type=response.headers.get("content-type","").lower()
+    if "json" not in content_type:
+        return response.content
+    data=response.json()
+    encoded=data.get("video_base64") or data.get("video")
+    if encoded:
+        if isinstance(encoded,str) and encoded.startswith("data:"):
+            encoded=encoded.split(",",1)[1]
+        return base64.b64decode(encoded)
+    video_url=data.get("video_url") or data.get("url")
+    if video_url:
+        token=os.getenv("HF_TOKEN","").strip()
+        headers={"Authorization":"Bearer "+token} if token else {}
+        downloaded=requests.get(video_url,headers=headers,timeout=(20,180))
+        downloaded.raise_for_status()
+        return downloaded.content
+    raise RuntimeError("Endpoint JSON response did not contain video_base64, video, or video_url.")
 
 def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, seed):
     endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
-    if not endpoint: raise RuntimeError("HF_ENDPOINT_URL is not configured.")
+    if not endpoint: raise RuntimeError("Managed endpoint is not configured.")
     token=os.getenv("HF_TOKEN","").strip()
     headers={"Accept":"video/mp4"}
     if token: headers["Authorization"]="Bearer "+token
@@ -23,26 +42,24 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
              "num_inference_steps":steps,"guidance_scale":guidance,"seed":seed}}
     try:
         response=requests.post(endpoint,json=payload,headers=headers,timeout=(20,900))
+        response.raise_for_status()
+        content=_extract_video(response)
     except requests.RequestException as exc:
-        raise RuntimeError(f"Managed inference connection failed: {exc}") from exc
-    if response.status_code >= 400:
-        detail=response.text[:800] if response.text else response.reason
-        raise RuntimeError(f"Managed inference returned HTTP {response.status_code}: {detail}")
-    content_type=response.headers.get("content-type","").lower()
-    if "json" in content_type:
-        data=response.json()
-        encoded=data.get("video_base64") or data.get("video")
-        if not encoded: raise RuntimeError("Endpoint JSON response must include video_base64 or video.")
-        if encoded.startswith("data:"): encoded=encoded.split(",",1)[1]
-        content=base64.b64decode(encoded)
-    else: content=response.content
-    if not content or len(content)<128: raise RuntimeError("Managed inference returned an empty or invalid video response.")\n    if content[:4] == b"<htm" or content[:5].lower() == b"<html":\n        raise RuntimeError("Endpoint returned an HTML page instead of video bytes. Check the endpoint URL and authentication.")
+        raise RuntimeError(f"Managed inference request failed: {exc}") from exc
+    except (ValueError,KeyError) as exc:
+        raise RuntimeError(f"Managed inference response could not be decoded: {exc}") from exc
+    if not content or len(content)<128:
+        raise RuntimeError("Managed inference returned an empty or very short video.")
+    if content[:4] != b"\\x00\\x00\\x00\\x00" and b"ftyp" not in content[:16]:
+        if content[:4] in (b"<htm",b"<xml") or content[:5].lower()==b"<html":
+            raise RuntimeError("Endpoint returned a webpage, not a video. Check endpoint URL and credentials.")
+        raise RuntimeError("Endpoint response does not appear to be an MP4 file.")
     with open(output_path,"wb") as out: out.write(content)
     return output_path
 
 def load_model(model_id=MODEL_ID):
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA GPU unavailable. Configure HF_ENDPOINT_URL for hosted inference.")
+        raise RuntimeError("No compatible local GPU. Configure managed inference on the server.")
     pipeline=CogVideoXPipeline.from_pretrained(model_id,torch_dtype=torch.float16)
     pipeline.enable_model_cpu_offload(); pipeline.vae.enable_tiling(); pipeline.vae.enable_slicing()
     return pipeline
