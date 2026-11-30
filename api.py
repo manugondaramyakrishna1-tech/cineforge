@@ -230,6 +230,35 @@ def runtime_diagnostics():
         "limitations":["Detection does not start or provision GPU hardware.","Configured runtime availability is not proof of successful generation; verified status requires an existing playable video container.","This model is not considered CPU-ready on the current host."]})
     return info
 
+@app.get("/provider/check")
+def provider_check():
+    """Read-only check of model metadata and provider mappings; does not generate video."""
+    endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
+    token=os.getenv("HF_TOKEN","").strip()
+    if endpoint:
+        return {"status":"endpoint_configured","message":"Custom endpoint is configured. Connectivity is tested only during an actual generation request; this route does not send inference traffic."}
+    if not token:
+        return {"status":"not_configured","model_id":MODEL_ID,"message":"No Hugging Face token configured; no request was made."}
+    try:
+        import requests
+        url="https://huggingface.co/api/models/"+MODEL_ID
+        response=requests.get(url,headers={"Authorization":"Bearer "+token},params={"expand":"inferenceProviderMapping"},timeout=(8,20))
+        if response.status_code in (401,403):
+            return {"status":"authorization_failed","model_id":MODEL_ID,"http_status":response.status_code,"message":"Authorization or model visibility denied. This check does not determine provider credits or generation availability."}
+        if response.status_code==404:
+            return {"status":"model_not_found","model_id":MODEL_ID,"http_status":404,"message":"Model metadata was not found."}
+        response.raise_for_status()
+        data=response.json()
+        mapping=data.get("inferenceProviderMapping") or {}
+        providers=[]
+        if isinstance(mapping,dict):
+            for name,details in mapping.items():
+                if isinstance(details,dict): providers.append({"provider":name,"status":details.get("status"),"task":details.get("task")})
+                else: providers.append({"provider":name})
+        return {"status":"metadata_accessible","model_id":MODEL_ID,"providers":providers,"provider_mapping_found":bool(mapping),"message":"Metadata check only. Provider mapping does not prove that video generation will work or that any credits are available."}
+    except Exception as exc:
+        return {"status":"check_failed","model_id":MODEL_ID,"error":str(exc)[:250],"message":"Read-only provider metadata check failed; no video generation was attempted."}
+
 @app.post("/jobs",status_code=202)
 def create_job(request:GenerateRequest):
     info=backend_status()
