@@ -20,6 +20,33 @@ def backend_status():
             "hint":"Token configured; provider access, model availability and billing/credits must be verified per request." if token else "Configure HF_TOKEN for routed inference or a compatible endpoint/local GPU."}
 
 
+def _raise_provider_error(response):
+    if response.ok:
+        return
+    detail=None
+    try:
+        payload=response.json()
+        detail=payload.get("error") or payload.get("message") or payload.get("detail")
+        if isinstance(detail,dict):
+            detail=detail.get("message") or str(detail)
+    except Exception:
+        detail=None
+    if not detail:
+        detail=response.text[:300] if response.text else response.reason
+    status=response.status_code
+    if status==429:
+        label="Provider rate limit or quota reached"
+    elif status in (401,403):
+        label="Provider authorization or access denied"
+    elif status in (404,410):
+        label="Model or endpoint not found"
+    elif status>=500:
+        label="Provider service error"
+    else:
+        label="Provider request rejected"
+    raise RuntimeError(f"{label} (HTTP {status}): {str(detail)[:400]}")
+
+
 def _extract_video(response):
     content_type=response.headers.get("content-type","").lower()
     if "json" not in content_type:
@@ -65,7 +92,7 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
         if token: headers["Authorization"]="Bearer "+token
         payload={"inputs":prompt,"parameters":{"model_id":model_id,"num_frames":num_frames,
                  "num_inference_steps":steps,"guidance_scale":guidance,"seed":seed}}
-        response=requests.post(endpoint,json=payload,headers=headers,timeout=(20,900))
+        try:\n            response=requests.post(endpoint,json=payload,headers=headers,timeout=(20,900))\n        except requests.RequestException as exc:\n            raise RuntimeError("Could not reach the configured inference endpoint: "+str(exc)[:300]) from None
     else:
         if not token:
             raise RuntimeError("Hugging Face token is not configured. Generation may also require provider credits or billing.")
