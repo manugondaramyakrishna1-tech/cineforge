@@ -171,8 +171,14 @@ def get_queue(): return queue_snapshot()
 
 @app.get("/health")
 def health():
-    # Lightweight health check: avoid loading torch/model modules during a proxy health request.
-    return {"status":"ok","service":"CineForge Video API","bridge":bridge_status()}
+    # Lightweight service health; bridge status is optional and not a video-model availability signal.
+    info=backend_status()
+    return {"status":"ok","service":"CineForge Video API",
+            "generation_backend":info["backend"],
+            "generation_backend_configured":bool(info.get("endpoint_configured") or info.get("huggingface_token_configured") or info.get("cuda_available")),
+            "generation_verified":verified_generation()["verified"],
+            "bridge":bridge_status(),
+            "bridge_is_optional":True}
 
 @app.post("/prompt/expand")
 def expand_prompt(payload: dict):
