@@ -43,10 +43,10 @@ def _extract_video(response):
 def _save_video_bytes(content,output_path):
     if not content or len(content)<128:
         raise RuntimeError("Inference returned an empty or very short video.")
-    if b"ftyp" not in content[:64] and not content[:4]==b"\\x1a\\x45\\xdf\\xa3":
+    if b"ftyp" not in content[:64] and not content[:4]==bytes.fromhex("1a45dfa3"):
         if content[:4] in (b"<htm",b"<xml") or content[:5].lower()==b"<html":
             raise RuntimeError("Provider returned a webpage, not a video. Check token and provider/model access.")
-        raise RuntimeError("Response does not appear to be a video container.")
+        raise RuntimeError("Response does not appear to be a video container. Provider may return unsupported format or an error payload.")
     with open(output_path,"wb") as out: out.write(content)
     return output_path
 
