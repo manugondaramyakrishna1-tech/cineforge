@@ -32,9 +32,15 @@ def _extract_video(response):
         return base64.b64decode(encoded)
     video_url=data.get("video_url") or data.get("url")
     if video_url:
+        from urllib.parse import urlparse
+        parsed=urlparse(video_url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            raise RuntimeError("Provider returned an invalid video download URL (HTTPS required).")
         token=os.getenv("HF_TOKEN","").strip()
         headers={"Authorization":"Bearer "+token} if token else {}
-        downloaded=requests.get(video_url,headers=headers,timeout=(20,180))
+        downloaded=requests.get(video_url,headers=headers,timeout=(20,180),allow_redirects=False)
+        if downloaded.is_redirect:
+            raise RuntimeError("Provider returned a redirect for the video download. Please retry.")
         downloaded.raise_for_status()
         return downloaded.content
     raise RuntimeError("Provider response did not contain video bytes or a video URL.")
@@ -67,8 +73,13 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
         from huggingface_hub import InferenceClient
         provider=os.getenv("HF_VIDEO_PROVIDER","auto").strip() or "auto"
         client=InferenceClient(provider=provider,api_key=token,timeout=900)
-        content=client.text_to_video(prompt,model=model_id,guidance_scale=guidance,
-            num_frames=num_frames,num_inference_steps=steps,seed=seed)
+        try:
+            content=client.text_to_video(prompt,model=model_id,guidance_scale=guidance,
+                num_frames=num_frames,num_inference_steps=steps,seed=seed)
+        except Exception as exc:
+            message=str(exc).strip()
+            message=message[:500] if message else exc.__class__.__name__
+            raise RuntimeError("Video provider request failed: "+message) from None
         return _save_video_bytes(content,output_path)
     response.raise_for_status()
     content=_extract_video(response)
