@@ -1,5 +1,5 @@
 """Text-to-video generation via Hugging Face Inference Providers or local CUDA."""
-import os, base64, requests
+import os, base64, requests, ipaddress
 
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "Wan-AI/Wan2.1-T2V-1.3B")
 HF_ROUTER_URL = "https://router.huggingface.co/v1/video/generations"
@@ -61,15 +61,31 @@ def _extract_video(response):
     if video_url:
         from urllib.parse import urlparse
         parsed=urlparse(video_url)
-        if parsed.scheme != "https" or not parsed.hostname:
+        host=(parsed.hostname or "").lower().rstrip(".")
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password:
             raise RuntimeError("Provider returned an invalid video download URL (HTTPS required).")
+        if host in ("localhost","localhost.localdomain") or host.endswith(".localhost") or host.endswith(".local"):
+            raise RuntimeError("Provider returned a non-public video download host.")
+        try:
+            address=ipaddress.ip_address(host)
+            if not address.is_global:
+                raise RuntimeError("Provider returned a non-public video download host.")
+        except ValueError:
+            pass
         token=os.getenv("HF_TOKEN","").strip()
         headers={"Authorization":"Bearer "+token} if token else {}
-        downloaded=requests.get(video_url,headers=headers,timeout=(20,180),allow_redirects=False)
+        downloaded=requests.get(video_url,headers=headers,timeout=(20,180),allow_redirects=False,stream=True)
         if downloaded.is_redirect:
             raise RuntimeError("Provider returned a redirect for the video download. Please retry.")
         downloaded.raise_for_status()
-        return downloaded.content
+        chunks=[]; size=0
+        for chunk in downloaded.iter_content(chunk_size=1024*1024):
+            if chunk:
+                size+=len(chunk)
+                if size>500*1024*1024:
+                    raise RuntimeError("Provider video download exceeded the 500 MB limit.")
+                chunks.append(chunk)
+        return b"".join(chunks)
     raise RuntimeError("Provider response did not contain video bytes or a video URL.")
 
 
@@ -111,7 +127,7 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
             message=message[:500] if message else exc.__class__.__name__
             raise RuntimeError("Video provider request failed: "+message) from None
         return _save_video_bytes(content,output_path)
-    response.raise_for_status()
+    _raise_provider_error(response)
     content=_extract_video(response)
     return _save_video_bytes(content,output_path)
 
