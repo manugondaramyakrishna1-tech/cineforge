@@ -1,8 +1,5 @@
 """Local CUDA or managed endpoint text-to-video pipeline."""
 import os, base64, requests
-import torch
-from diffusers import CogVideoXPipeline
-from diffusers.utils import export_to_video
 
 MODEL_ID = "THUDM/CogVideoX-2b"
 
@@ -58,6 +55,9 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
     return output_path
 
 def load_model(model_id=MODEL_ID):
+    import torch
+    from diffusers import CogVideoXPipeline
+    from diffusers.utils import export_to_video
     if not torch.cuda.is_available():
         raise RuntimeError("No compatible local GPU. Configure managed inference on the server.")
     pipeline=CogVideoXPipeline.from_pretrained(model_id,torch_dtype=torch.float16)
@@ -71,6 +71,8 @@ def generate_video(prompt, output_path="outputs/video.mp4", model_id=MODEL_ID,
         result=generate_remote(prompt,output_path,model_id,num_frames,steps,guidance,seed)
         if progress_callback: progress_callback(steps,steps)
         return result
+    import torch
+    from diffusers.utils import export_to_video
     pipeline=load_model(model_id)
     generator=torch.Generator(device="cuda").manual_seed(seed)
     frames=pipeline(prompt=prompt,num_frames=num_frames,num_inference_steps=steps,
