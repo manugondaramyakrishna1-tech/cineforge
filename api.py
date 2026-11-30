@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
-MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "tencent/HunyuanVideo")
+MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "Wan-AI/Wan2.1-T2V-1.3B")
 
 def backend_status():
     endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
