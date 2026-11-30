@@ -7,10 +7,11 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
-MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
+MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "tencent/HunyuanVideo")
 
 def backend_status():
     endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
+    hf_token=os.getenv("HF_TOKEN","").strip()
     cuda=False; torch_version=None; cuda_build=None; device_name=None
     try:
         import torch
@@ -19,16 +20,18 @@ def backend_status():
         if cuda: device_name=torch.cuda.get_device_name(0)
     except Exception:
         pass
-    backend="hosted_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable")
-    if endpoint:
+    backend="huggingface_router" if hf_token else ("hosted_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable"))
+    if hf_token:
+        hint="Hugging Face token configured; provider availability, model compatibility, and account credits must be verified by a generation request."
+    elif endpoint:
         hint="Endpoint URL is configured; connectivity and model compatibility are checked only when a generation is attempted."
     elif cuda:
         hint="CUDA device detected. Model loading and generation still need a runtime test."
     else:
         hint="No inference backend detected. CPU-only mode is not enabled for this video model because it may exhaust host memory or stall."
-    return {"backend":backend,"endpoint_configured":bool(endpoint),"endpoint_auth_configured":bool(os.getenv("HF_TOKEN","").strip()),"cuda_available":cuda,
+    return {"backend":backend,"endpoint_configured":bool(endpoint),"huggingface_token_configured":bool(hf_token),"endpoint_auth_configured":bool(os.getenv("HF_TOKEN","").strip()),"cuda_available":cuda,
             "device_name":device_name,"torch_version":torch_version,"cuda_build":cuda_build,
-            "hint":hint,"runtime_mode":"endpoint" if endpoint else ("cuda" if cuda else "diagnostic-only")}
+            "hint":hint,"runtime_mode":"huggingface_router" if hf_token else ("endpoint" if endpoint else ("cuda" if cuda else "diagnostic-only"))}
 app = FastAPI(title="CineForge Video API", version="1.3.0")
 executor = ThreadPoolExecutor(max_workers=1)
 submitted = {}
@@ -181,7 +184,7 @@ def inference_status():
     info["model_id"]=MODEL_ID
     info["bridge_is_optional"]=True
     info["bridge_worker_required"]=False
-    info["generation_ready"]=bool(info.get("endpoint_configured") or info.get("cuda_available"))
+    info["generation_ready"]=bool(info.get("endpoint_configured") or info.get("huggingface_token_configured") or info.get("cuda_available"))
     info["checks"]={"api":"online","model_runtime":"configured" if info["generation_ready"] else "not available"}
     info["limitations"]=["The model is not confirmed loaded until a generation job runs.","A compatible inference runtime is required; this status check does not imply a clip can be generated on this host."]
     return info
@@ -194,7 +197,7 @@ def runtime_diagnostics():
         packages={name:bool(importlib.util.find_spec(name)) for name in ("torch","diffusers","transformers","accelerate")}
     except Exception as exc:
         packages={"diagnostic_error":str(exc)[:300]}
-    ready=bool(info.get("endpoint_configured") or info.get("cuda_available"))
+    ready=bool(info.get("endpoint_configured") or info.get("huggingface_token_configured") or info.get("cuda_available"))
     info.update({"model_id":MODEL_ID,"packages":packages,"generation_ready":ready,"bridge_required":False,
         "runtime_manager":{"mode":info.get("runtime_mode"),"automatic_detection":True,
         "safe_cpu_fallback":False,"status":"ready_for_test" if ready else "no_compute_backend",
@@ -205,7 +208,7 @@ def runtime_diagnostics():
 @app.post("/jobs",status_code=202)
 def create_job(request:GenerateRequest):
     info=backend_status()
-    if not info.get("endpoint_configured") and not info.get("cuda_available"):
+    if not info.get("endpoint_configured") and not info.get("huggingface_token_configured") and not info.get("cuda_available"):
         raise HTTPException(status_code=503,detail="Video generation is unavailable on this server. Connect a supported managed inference runtime or deploy on compatible GPU compute; no separate worker interface is required.")
     try:
         plan=plan_prompt(request.prompt)
