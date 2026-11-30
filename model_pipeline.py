@@ -92,7 +92,10 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
         if token: headers["Authorization"]="Bearer "+token
         payload={"inputs":prompt,"parameters":{"model_id":model_id,"num_frames":num_frames,
                  "num_inference_steps":steps,"guidance_scale":guidance,"seed":seed}}
-        try:\n            response=requests.post(endpoint,json=payload,headers=headers,timeout=(20,900))\n        except requests.RequestException as exc:\n            raise RuntimeError("Could not reach the configured inference endpoint: "+str(exc)[:300]) from None
+        try:
+            response=requests.post(endpoint,json=payload,headers=headers,timeout=(20,900))
+        except requests.RequestException as exc:
+            raise RuntimeError("Could not reach the configured inference endpoint: "+str(exc)[:300]) from None
     else:
         if not token:
             raise RuntimeError("Hugging Face token is not configured. Generation may also require provider credits or billing.")
