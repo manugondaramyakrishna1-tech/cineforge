@@ -144,6 +144,23 @@ def worker(job_id, request):
     except Exception as exc:
         update_job(job_id,status="failed",stage="Failed",error=str(exc),elapsed_seconds=round(time.monotonic()-started,1))
 
+def verified_generation():
+    # Verification is evidence-based: completed jobs must have an existing, non-trivial video container.
+    for j in jobs.values():
+        if j.get("status") != "completed" or not j.get("output"):
+            continue
+        try:
+            path=Path(j["output"])
+            if not path.is_file() or path.stat().st_size < 128:
+                continue
+            with path.open("rb") as video:
+                header=video.read(64)
+            if b"ftyp" in header or header[:4] == bytes.fromhex("1a45dfa3"):
+                return {"verified":True,"job_id":j["job_id"],"verified_at":j.get("updated_at"),"file_bytes":path.stat().st_size}
+        except (OSError,ValueError):
+            continue
+    return {"verified":False,"job_id":None,"verified_at":None,"file_bytes":None}
+
 def queue_snapshot():
     queued=sorted((j for j in jobs.values() if j["status"]=="queued"),key=lambda j:j["created_at"])
     running=next((j for j in jobs.values() if j["status"]=="running"),None)
@@ -185,7 +202,8 @@ def inference_status():
     info["bridge_is_optional"]=True
     info["bridge_worker_required"]=False
     info["generation_ready"]=bool(info.get("endpoint_configured") or info.get("huggingface_token_configured") or info.get("cuda_available"))
-    info["checks"]={"api":"online","model_runtime":"configured" if info["generation_ready"] else "not available"}
+    info["generation_verified"]=verified_generation()
+    info["checks"]={"api":"online","model_runtime":"configured" if info["generation_ready"] else "not available","real_video_generation":"verified" if info["generation_verified"]["verified"] else "not yet verified"}
     info["limitations"]=["The model is not confirmed loaded until a generation job runs.","A compatible inference runtime is required; this status check does not imply a clip can be generated on this host."]
     return info
 
@@ -198,11 +216,12 @@ def runtime_diagnostics():
     except Exception as exc:
         packages={"diagnostic_error":str(exc)[:300]}
     ready=bool(info.get("endpoint_configured") or info.get("huggingface_token_configured") or info.get("cuda_available"))
-    info.update({"model_id":MODEL_ID,"packages":packages,"generation_ready":ready,"bridge_required":False,
+    verification=verified_generation()
+    info.update({"model_id":MODEL_ID,"packages":packages,"generation_ready":ready,"generation_verified":verification,"bridge_required":False,
         "runtime_manager":{"mode":info.get("runtime_mode"),"automatic_detection":True,
-        "safe_cpu_fallback":False,"status":"ready_for_test" if ready else "no_compute_backend",
+        "safe_cpu_fallback":False,"status":"configured_not_verified" if ready and not verification["verified"] else ("verified" if verification["verified"] else "no_compute_backend"),
         "next_action":"Attempt a short test generation to verify the configured backend." if ready else "This host has no GPU or inference endpoint. Choose a compatible compute host or endpoint; the manager will not silently attempt heavy CPU generation."},
-        "limitations":["Detection does not start or provision GPU hardware.","A configured endpoint is not verified until a generation succeeds.","This model is not considered CPU-ready on the current host."]})
+        "limitations":["Detection does not start or provision GPU hardware.","Configured runtime availability is not proof of successful generation; verified status requires an existing playable video container.","This model is not considered CPU-ready on the current host."]})
     return info
 
 @app.post("/jobs",status_code=202)
