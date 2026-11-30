@@ -5,8 +5,15 @@ MODEL_ID = "THUDM/CogVideoX-2b"
 
 def backend_status():
     endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
-    return {"backend":"managed_endpoint" if endpoint else "local_cuda",
-            "endpoint_configured":bool(endpoint),"cuda_available":torch.cuda.is_available(),
+    cuda=False
+    try:
+        import torch
+        cuda=torch.cuda.is_available()
+    except Exception:
+        pass
+    return {"backend":"managed_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable"),
+            "endpoint_configured":bool(endpoint),"cuda_available":cuda,
+            "generation_ready":bool(endpoint or cuda),
             "hint":("Managed endpoint configured; test generation verifies compatibility." if endpoint else
                     "No endpoint configured; local CUDA is required.")}
 
