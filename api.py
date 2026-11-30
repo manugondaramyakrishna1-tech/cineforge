@@ -154,7 +154,21 @@ def health():
     # Lightweight health check: avoid loading torch/model modules during a proxy health request.
     return {"status":"ok","service":"CineForge Video API","bridge":bridge_status()}
 
-@app.post("/prompt/expand")\ndef expand_prompt(payload: dict):\n    try:\n        return enhance_prompt(str(payload.get("prompt","")),str(payload.get("style","cinematic")))\n    except ValueError as exc:\n        raise HTTPException(status_code=400,detail=str(exc))\n\n@app.post("/storyboard/enhance")\ndef enhance_storyboard(payload: dict):\n    try:\n        return enhance_scene_prompts(payload.get("scenes",[]),str(payload.get("style","cinematic")))\n    except (ValueError,TypeError) as exc:\n        raise HTTPException(status_code=400,detail=str(exc))\n\n@app.post("/storyboard")
+@app.post("/prompt/expand")
+def expand_prompt(payload: dict):
+    try:
+        return enhance_prompt(str(payload.get("prompt","")),str(payload.get("style","cinematic")))
+    except ValueError as exc:
+        raise HTTPException(status_code=400,detail=str(exc))
+
+@app.post("/storyboard/enhance")
+def enhance_storyboard(payload: dict):
+    try:
+        return enhance_scene_prompts(payload.get("scenes",[]),str(payload.get("style","cinematic")))
+    except (ValueError,TypeError) as exc:
+        raise HTTPException(status_code=400,detail=str(exc))
+
+@app.post("/storyboard")
 def storyboard(payload: dict):
     try:
         return create_storyboard(str(payload.get("prompt","")),int(payload.get("duration",15)))
