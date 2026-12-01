@@ -234,8 +234,14 @@ def runtime_diagnostics():
 
 @app.get("/inference/engine")
 def inference_engine_diagnostics():
-    """Report the native inference abstraction state; this is not a generation test."""
-    return inference_engine_status()
+    """Report inference configuration and readiness without triggering generation."""
+    engine = inference_engine_status()
+    backend = backend_status()
+    engine["backend_diagnostics"] = backend
+    engine["generation_ready"] = bool(backend.get("cuda_available") or backend.get("endpoint_configured") or backend.get("huggingface_token_configured")) and engine.get("adapter_implemented", False)
+    engine["generation_verified"] = False
+    engine["message"] = "Diagnostics only. A configured backend does not prove that video generation works; a real MP4 job must succeed and be validated."
+    return engine
 
 @app.get("/provider/check")
 def provider_check():
