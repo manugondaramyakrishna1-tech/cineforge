@@ -1,5 +1,5 @@
 """Video generation: self-hosted CUDA runtime (preferred when enabled) or optional HF routing."""
-import os, base64, requests, ipaddress
+import os, base64, requests, ipaddress, subprocess
 
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
 HF_ROUTER_URL = "https://router.huggingface.co/v1/video/generations"
@@ -70,12 +70,32 @@ def _extract_video(response):
         return b"".join(chunks)
     raise RuntimeError("Provider response contained no video.")
 
+def _verify_video_file(output_path):
+    """Verify container signature and decode a frame before marking output usable."""
+    if not os.path.isfile(output_path) or os.path.getsize(output_path)<128:
+        raise RuntimeError("Video output is missing or too small.")
+    with open(output_path,"rb") as source:
+        header=source.read(64)
+    if b"ftyp" not in header:
+        raise RuntimeError("Output is not recognized as an MP4 container.")
+    try:
+        import imageio_ffmpeg
+        ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
+        result=subprocess.run([ffmpeg,"-v","error","-i",output_path,"-frames:v","1","-f","null","-"],
+            capture_output=True,text=True,timeout=90)
+        if result.returncode!=0:
+            raise RuntimeError("MP4 decode validation failed: "+(result.stderr or "")[:300])
+    except RuntimeError:raise
+    except Exception as exc:raise RuntimeError("MP4 validation could not run: "+str(exc)[:250]) from None
+    return output_path
+
 def _save_video_bytes(content,output_path):
     if not content or len(content)<128:raise RuntimeError("Inference returned an empty or short video.")
-    if b"ftyp" not in content[:64] and content[:4]!=bytes.fromhex("1a45dfa3"):
-        raise RuntimeError("Response does not appear to be a video container.")
+    if b"ftyp" not in content[:64]:
+        raise RuntimeError("Response does not appear to be an MP4 video container.")
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)),exist_ok=True)
     with open(output_path,"wb") as out:out.write(content)
-    return output_path
+    return _verify_video_file(output_path)
 
 def load_model(model_id=MODEL_ID):
     global _PIPELINE,_PIPELINE_MODEL
@@ -117,7 +137,9 @@ def generate_video(prompt,output_path="outputs/video.mp4",model_id=MODEL_ID,num_
         generator=torch.Generator(device="cuda").manual_seed(seed)
         if progress_callback:progress_callback(0,steps)
         frames=pipe(prompt=prompt,num_frames=num_frames,num_inference_steps=steps,guidance_scale=guidance,generator=generator).frames[0]
+        os.makedirs(os.path.dirname(os.path.abspath(output_path)),exist_ok=True)
         export_to_video(frames,output_path,fps=8)
+        _verify_video_file(output_path)
         if progress_callback:progress_callback(steps,steps)
         return output_path
     if os.getenv("HF_ENDPOINT_URL","").strip() or os.getenv("HF_TOKEN","").strip():
