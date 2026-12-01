@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
+from inference_engine import inference_engine_status
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "Wan-AI/Wan2.2-TI2V-5B")
 
 def backend_status():
@@ -229,6 +230,12 @@ def runtime_diagnostics():
         "next_action":"Attempt a short test generation to verify the configured backend." if ready else "This host has no GPU or inference endpoint. Choose a compatible compute host or endpoint; the manager will not silently attempt heavy CPU generation."},
         "limitations":["Detection does not start or provision GPU hardware.","Configured runtime availability is not proof of successful generation; verified status requires an existing playable video container.","This model is not considered CPU-ready on the current host."]})
     return info
+
+
+@app.get("/inference/engine")
+def inference_engine_diagnostics():
+    """Report the native inference abstraction state; this is not a generation test."""
+    return inference_engine_status()
 
 @app.get("/provider/check")
 def provider_check():
