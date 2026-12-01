@@ -1,31 +1,147 @@
-"""FastAPI video API with persistent SQLite job history."""
-import uuid, threading, subprocess, sqlite3, json, time, os, secrets
+"""FastAPI video API with persistent SQLite job history and optional GPU bridge."""
+import uuid, threading, sqlite3, json, time, os, secrets
 from datetime import datetime, timezone
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
 from inference_engine import inference_engine_status
+
 MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
+ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
+DB_PATH=ROOT/"jobs.sqlite3"
+OUTPUT_DIR=ROOT/"outputs"
+jobs={}
+submitted=[]
+lock=threading.RLock()
+bridge_last_seen=None
 
 def backend_status():
-    from model_pipeline import backend_status as pipeline_backend_status
-    runtime=pipeline_backend_status()
-    endpoint=os.getenv("HF_ENDPOINT_URL","").strip()
-    hf_token=os.getenv("HF_TOKEN","").strip()
-    cuda=bool(runtime.get("cuda_available"))
-    torch_version=None; cuda_build=None; device_name=None
+    from model_pipeline import backend_status as fn
+    return fn()
+
+def gpu_report():
     try:
         import torch
-        torch_version=str(torch.__version__); cuda_build=torch.version.cuda
-        if cuda: device_name=torch.cuda.get_device_name(0)
-    except Exception: pass
-    return {"backend":runtime.get("backend"),"endpoint_configured":bool(endpoint),
-        "huggingface_token_configured":bool(hf_token),"endpoint_auth_configured":bool(hf_token),
-        "cuda_available":cuda,"device_name":device_name,"torch_version":torch_version,
-        "cuda_build":cuda_build,"hint":runtime.get("hint"),
-        "runtime_mode":"self_hosted_cuda" if runtime.get("self_hosted") and cuda else ("self_hosted_unavailable" if runtime.get("self_hosted") else "router_or_endpoint"),
-        "self_hosted":bool(runtime.get("self_hosted")),"generation_ready":bool(runtime.get("generation_ready"))}
+        return {"cuda_available":bool(torch.cuda.is_available()),"device_name":torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,"runtime_hint":"CUDA runtime detected" if torch.cuda.is_available() else "GPU unavailable"}
+    except Exception as e:
+        return {"cuda_available":False,"runtime_hint":str(e)}
 
+def init_db():
+    ROOT.mkdir(parents=True,exist_ok=True); OUTPUT_DIR.mkdir(parents=True,exist_ok=True)
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("""CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,prompt TEXT,status TEXT,progress INTEGER,created_at TEXT,updated_at TEXT,error TEXT,video_path TEXT,settings TEXT)""")
+        db.commit()
+
+def ensure_columns():
+    init_db()
+
+def reload_jobs():
+    init_db()
+    with sqlite3.connect(DB_PATH) as db:
+        db.row_factory=sqlite3.Row
+        for row in db.execute("SELECT * FROM jobs"):
+            item=dict(row); item["settings"]=json.loads(item.get("settings") or "{}"); jobs[item["job_id"]]=item
+
+def save_job(j):
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("INSERT OR REPLACE INTO jobs VALUES(?,?,?,?,?,?,?,?,?)",(j["job_id"],j["prompt"],j["status"],j["progress"],j["created_at"],j["updated_at"],j.get("error"),j.get("video_path"),json.dumps(j.get("settings",{}))))
+        db.commit()
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+def public_job(j):
+    d={k:v for k,v in j.items() if k!="video_path"}
+    if j.get("status")=="completed": d["download_url"]=f"/jobs/{j['job_id']}/video"
+    return d
+
+class JobRequest(BaseModel):
+    prompt:str=Field(min_length=1,max_length=4000)
+    frames:int=Field(default=16,ge=8,le=120)
+    steps:int=Field(default=30,ge=1,le=100)
+    guidance:float=Field(default=6.0,ge=0,le=20)
+    seed:int|None=None
+    settings:dict={}
+
+class FailRequest(BaseModel):
+    error:str="Generation failed"
+
+app=FastAPI(title="CineForge Video API",version="1.0")
+init_db(); ensure_columns(); reload_jobs()
+
+@app.get("/health")
+def health(): return {"status":"ok","service":"CineForge Video API"}
+
+@app.get("/runtime/diagnostics")
+def diagnostics():
+    b=backend_status(); g=gpu_report()
+    return {"backend":b.get("backend","unavailable"),"endpoint_configured":b.get("endpoint_configured",False),"huggingface_token_configured":b.get("huggingface_token_configured",False),"cuda_available":g.get("cuda_available",False),"device_name":g.get("device_name"),"runtime_mode":b.get("runtime_mode","diagnostic-only"),"model_id":MODEL_ID,"generation_ready":bool(b.get("generation_ready",False)),"generation_verified":False,"checks":{"api":"online","model_runtime":"available" if b.get("generation_ready") else "not available","real_video_generation":"not yet verified"},"bridge_is_optional":True,"bridge_worker_required":False,"hint":b.get("hint") or g.get("runtime_hint")}
+
+@app.post("/jobs",status_code=202)
+def create_job(req:JobRequest):
+    prompt=req.prompt.strip()
+    if not prompt: raise HTTPException(400,"Prompt is required")
+    now=stamp(); jid=str(uuid.uuid4())
+    j={"job_id":jid,"prompt":prompt,"status":"queued","progress":0,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"frames":req.frames,"steps":req.steps,"guidance":req.guidance,"seed":req.seed,**req.settings}}
+    with lock: jobs[jid]=j; submitted.append(jid); save_job(j)
+    return {"job_id":jid,"status":"queued","created_at":now}
+
+@app.get("/jobs/{job_id}")
+def get_job(job_id:str):
+    j=jobs.get(job_id)
+    if not j: raise HTTPException(404,"Job not found")
+    return public_job(j)
+
+@app.get("/jobs/{job_id}/video")
+def get_video(job_id:str):
+    j=jobs.get(job_id)
+    if not j or j.get("status")!="completed": raise HTTPException(404,"Video not available")
+    p=j.get("video_path")
+    if not p or not Path(p).is_file(): raise HTTPException(404,"Video file missing")
+    return FileResponse(p,media_type="video/mp4",filename=f"cineforge-{job_id}.mp4")
+
+def bridge_enabled(): return bool(os.getenv("CINEFORGE_FREE_GPU_BRIDGE_TOKEN","").strip())
+def bridge_auth(authorization):
+    token=os.getenv("CINEFORGE_FREE_GPU_BRIDGE_TOKEN","")
+    if not token or not authorization or not secrets.compare_digest(authorization.replace("Bearer ","",1),token): raise HTTPException(401,"Invalid bridge token")
+
+@app.post("/bridge/heartbeat")
+def heartbeat(authorization:str|None=Header(default=None)):
+    global bridge_last_seen
+    bridge_auth(authorization); bridge_last_seen=time.time()
+    return {"ok":True,"server_time":stamp()}
+
+@app.get("/bridge/status")
+def bridge_status():
+    online=bridge_last_seen is not None and time.time()-bridge_last_seen<90
+    return {"enabled":bridge_enabled(),"worker_online":online,"last_seen":bridge_last_seen,"seconds_since_heartbeat":time.time()-bridge_last_seen if online else None}
+
+@app.post("/bridge/claim")
+def claim(authorization:str|None=Header(default=None)):
+    bridge_auth(authorization)
+    with lock:
+        for jid in list(submitted):
+            j=jobs.get(jid)
+            if j and j["status"]=="queued":
+                j.update(status="running",progress=1,updated_at=stamp()); save_job(j)
+                return {"job":{**public_job(j),"settings":j.get("settings",{})}}
+    return {"job":None}
+
+@app.post("/bridge/result/{job_id}")
+async def bridge_result(job_id:str,video:UploadFile=File(...),authorization:str|None=Header(default=None)):
+    bridge_auth(authorization); j=jobs.get(job_id)
+    if not j: raise HTTPException(404,"Job not found")
+    data=await video.read(500*1024*1024+1)
+    if len(data)>500*1024*1024 or len(data)<100 or b"ftyp" not in data[:64]: raise HTTPException(400,"Invalid MP4 payload")
+    OUTPUT_DIR.mkdir(parents=True,exist_ok=True); path=OUTPUT_DIR/f"{job_id}.mp4"; path.write_bytes(data)
+    j.update(status="completed",progress=100,updated_at=stamp(),error=None,video_path=str(path)); save_job(j)
+    return {"ok":True,"job":public_job(j)}
+
+@app.post("/bridge/fail/{job_id}")
+def bridge_fail(job_id:str,req:FailRequest,authorization:str|None=Header(default=None)):
+    bridge_auth(authorization); j=jobs.get(job_id)
+    if not j: raise HTTPException(404,"Job not found")
+    j.update(status="failed",updated_at=stamp(),error=req.error); save_job(j)
+    return {"ok":True,"job":public_job(j)}
