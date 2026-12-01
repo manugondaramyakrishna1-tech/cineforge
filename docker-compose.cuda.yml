@@ -1,0 +1,23 @@
+services:
+  cineforge:
+    build:
+      context: .
+      dockerfile: Dockerfile.cuda
+    ports:
+      - "8000:8000"
+    environment:
+      CINEFORGE_RUNTIME: self_hosted
+      CINEFORGE_MODEL_ID: THUDM/CogVideoX-2b
+      HF_HOME: /models/huggingface
+    volumes:
+      - ./outputs:/app/outputs
+      - model-cache:/models/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+volumes:
+  model-cache:
