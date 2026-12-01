@@ -117,7 +117,7 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
             raise RuntimeError("Hugging Face token is not configured. Generation may also require provider credits or billing.")
         # Hugging Face routing uses its SDK to select a supported text-to-video provider.
         from huggingface_hub import InferenceClient
-        provider=os.getenv("HF_VIDEO_PROVIDER","replicate").strip() or "auto"
+        provider=os.getenv("HF_VIDEO_PROVIDER","auto").strip() or "auto"
         client=InferenceClient(provider=provider,api_key=token,timeout=900)
         try:
             content=client.text_to_video(prompt,model=model_id,guidance_scale=guidance,
