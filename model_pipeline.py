@@ -124,6 +124,9 @@ def generate_remote(prompt, output_path, model_id, num_frames, steps, guidance, 
                 num_frames=num_frames,num_inference_steps=steps,seed=seed)
         except Exception as exc:
             message=str(exc).strip()
+            # Do not retry or obscure provider billing/credit refusals.
+            if "402" in message or "Payment Required" in message or "pre-paid credits" in message.lower() or "purchase credits" in message.lower():
+                raise RuntimeError("Video provider requires credits or paid access (HTTP 402). No video was generated; automatic retries are disabled for this request.") from None
             message=message[:500] if message else exc.__class__.__name__
             raise RuntimeError("Video provider request failed: "+message) from None
         return _save_video_bytes(content,output_path)
