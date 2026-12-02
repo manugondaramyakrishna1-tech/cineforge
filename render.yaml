@@ -3,6 +3,7 @@ services:
     name: cineforge
     runtime: python
     plan: free
-    buildCommand: apt-get update && apt-get install -y espeak-ng && pip install -r requirements-api.txt
+    # Install and verify the system TTS binary before Python dependencies/build completes.
+    buildCommand: apt-get update && apt-get install -y --no-install-recommends espeak-ng && command -v espeak-ng && espeak-ng --version && pip install -r requirements-api.txt
     startCommand: uvicorn api:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
