@@ -66,11 +66,14 @@ def _read_completed_event(response, progress_callback=None):
                 detail_text = str(detail)
                 if "requested gpu duration" in detail_text.lower() and "maximum allowed" in detail_text.lower():
                     raise RuntimeError(
-                        "Hugging Face ZeroGPU rejected this task because its estimated GPU "
-                        "reservation exceeds the free-tier limit. CineForge now requests a "
-                        "1-second clip at the minimum supported resolution; if this is still "
-                        "rejected, the account's remaining free GPU allowance is too low. "
-                        "No MP4 was generated. No subscription or billing was enabled."
+                        "Hugging Face ZeroGPU rejected this request because the Space estimates "
+                        "that it needs more GPU time than the maximum allowed for this visitor "
+                        "in a single request. This is a per-request duration cap, not the daily "
+                        "quota, so waiting for the daily quota reset will not fix it. CineForge "
+                        "already sends the shortest supported 1-second clip at its minimum "
+                        "configured dimensions. The public Space does not expose a client-side "
+                        "setting to lower its internal GPU reservation. No video was generated. "
+                        "CineForge will not substitute an illustrated video for a realistic one."
                     )
                 raise RuntimeError(f"LTX-2.5 Space queue error: {detail_text[:900]}")
             if event_name == "complete":
