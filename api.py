@@ -11,7 +11,7 @@ from gemini_omni import generate_video, configuration_status
 from ltx_zerogpu import generate_ltx_video
 from scene_video import generate_scene_video
 
-MODEL_ID = "Lightricks/LTX-2.3 (22B Distilled)"
+MODEL_ID = "Lightricks/LTX-2.5 (22B Distilled)"
 ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
 DB_PATH=ROOT/"jobs.sqlite3"
 OUTPUT_DIR=ROOT/"outputs"
@@ -246,7 +246,7 @@ def create_job(req:JobRequest):
     provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
     if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
-    duration=min(float(req.duration),8.0) if provider == "ltx_zerogpu" else int(req.duration)
+    duration=min(float(req.duration),5.0) if provider == "ltx_zerogpu" else int(req.duration)
     now=stamp(); jid=str(uuid.uuid4())
     provider_label={"ltx_zerogpu":"Lightricks LTX Video ZeroGPU with automatic scene fallback","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
     j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,"generation_mode":"pending",**req.settings}}
