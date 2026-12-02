@@ -203,11 +203,11 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
         primary_error=None
         if provider == "ltx_zerogpu":
             try:
-                j.update(status="running",progress=5,updated_at=stamp(),stage="Trying LTX-2.3 AI video generation"); save_job(j)
+                j.update(status="running",progress=5,updated_at=stamp(),stage="Trying LTX-2.5 low-quota AI video generation"); save_job(j)
                 video_bytes=generate_ltx_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,progress_callback=report)
                 j["settings"]["generation_mode"]="ai_video"
             except Exception as exc:
-                logger.exception("LTX-2.3 generation failed; job_id=%s provider=%s", job_id, provider)
+                logger.exception("LTX-2.5 generation failed; job_id=%s provider=%s", job_id, provider)
                 primary_error=str(exc)[:800]
         elif provider == "google_gemini":
             try:
@@ -246,9 +246,9 @@ def create_job(req:JobRequest):
     provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
     if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
-    duration=min(float(req.duration),5.0) if provider == "ltx_zerogpu" else int(req.duration)
+    duration=min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration)
     now=stamp(); jid=str(uuid.uuid4())
-    provider_label={"ltx_zerogpu":"Lightricks LTX Video ZeroGPU with automatic scene fallback","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
+    provider_label={"ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
     j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,"generation_mode":"pending",**req.settings}}
     with lock: jobs[jid]=j; save_job(j)
     threading.Thread(target=run_video_job,args=(jid,prompt,duration,req.aspect_ratio,req.resolution),daemon=True).start()
