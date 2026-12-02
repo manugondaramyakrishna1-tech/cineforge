@@ -29,10 +29,13 @@ def _video_dimensions(aspect_ratio):
 
 def _read_completed_event(response, progress_callback=None):
     event_name = None
-    for raw_line in response.iter_lines(decode_unicode=True):
+    for raw_line in response.iter_lines():
         if not raw_line:
             continue
-        line = raw_line.strip()
+        if isinstance(raw_line, bytes):
+            line = raw_line.decode("utf-8", errors="replace").strip()
+        else:
+            line = str(raw_line).strip()
         if line.startswith("event:"):
             event_name = line.split(":", 1)[1].strip()
         elif line.startswith("data:"):
