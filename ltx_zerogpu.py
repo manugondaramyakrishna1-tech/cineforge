@@ -41,6 +41,21 @@ def _read_completed_event(response, progress_callback=None):
             payload_text = line.split(":", 1)[1].strip()
             if event_name == "error":
                 detail = payload_text or "(empty error payload)"
+                try:
+                    decoded = json.loads(detail)
+                except (TypeError, json.JSONDecodeError):
+                    decoded = detail
+                if decoded is None or decoded == "null":
+                    raise RuntimeError(
+                        "The public LTX-2.3 ZeroGPU queue failed before returning an error "
+                        "message. This is an upstream Space/queue failure, not a prompt "
+                        "validation error. No video was generated; check the public Space "
+                        "status and retry only after it is available."
+                    )
+                if isinstance(decoded, dict):
+                    detail = decoded.get("message") or decoded.get("error") or str(decoded)
+                else:
+                    detail = str(decoded)
                 raise RuntimeError(f"LTX-2.3 Space queue error: {detail[:900]}")
             if event_name == "complete":
                 try:
