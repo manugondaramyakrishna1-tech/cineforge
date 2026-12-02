@@ -10,7 +10,7 @@ from inference_engine import inference_engine_status
 from gemini_omni import generate_video, configuration_status
 from ltx_zerogpu import generate_ltx_video
 
-MODEL_ID = "Lightricks/LTX-Video-0.9.8-13B-Distilled"
+MODEL_ID = "Lightricks/LTX-2.3 (22B Distilled)"
 ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
 DB_PATH=ROOT/"jobs.sqlite3"
 OUTPUT_DIR=ROOT/"outputs"
