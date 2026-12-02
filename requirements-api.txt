@@ -3,3 +3,4 @@ uvicorn[standard]>=0.30.0
 python-multipart>=0.0.9
 requests>=2.31.0
 huggingface_hub>=0.34.0
+google-auth>=2.30.0
