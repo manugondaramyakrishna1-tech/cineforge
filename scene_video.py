@@ -5,7 +5,9 @@ This creates clearly labelled motion-graphics scenes, not photorealistic AI foot
 import math
 import os
 import re
+import shutil
 import subprocess
+import wave
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -40,7 +42,7 @@ def _gradient(draw, w, h, top, bottom):
         draw.line((0, y, w, y), fill=c)
 
 
-def _scene_frame(kind, prompt, w, h, t, shot):
+def _scene_frame(kind, prompt, w, h, t, shot, subtitle="", speaking=False, avatar_enabled=True):
     im = Image.new("RGB", (w, h), "#101827")
     d = ImageDraw.Draw(im)
     drift = (t * (8 + shot * 5)) % w
@@ -106,69 +108,159 @@ def _scene_frame(kind, prompt, w, h, t, shot):
             for wy in range(horizon-bh+8,horizon-5,14):
                 for wx in range(x+5,x+step-7,10):
                     if (wx+wy+i)%3: d.rectangle((wx,wy,wx+3,wy+5),fill=(255,207,135))
-    # Subtle camera push-in simulated with a moving translucent vignette.
+    # Cinematic title, presenter avatar and timed subtitles.
     shade=Image.new("RGBA",(w,h),(0,0,0,0))
     sd=ImageDraw.Draw(shade)
     sd.rectangle((0,0,w,h),fill=(0,0,0,22+shot*5))
     im=Image.alpha_composite(im.convert("RGBA"),shade).convert("RGB")
     d=ImageDraw.Draw(im)
     title=(prompt.strip().split(".")[0] or "CineForge scene").strip()
-    title=re.sub(r"\\s+"," ",title)[:72]
-    font_size=max(14,w//28)
+    title=re.sub(r"\s+"," ",title)[:72]
+    font_size=max(14,w//31)
     font=_font(font_size)
-    # Keep a compact title panel clear of the main visual.
-    panel_y=int(h*.78)
-    d.rounded_rectangle((int(w*.06),panel_y,int(w*.94),int(h*.94)),radius=14,fill=(5,10,20))
-    words=title.split(); lines=[]; line=""
-    for word in words:
-        candidate=(line+" "+word).strip()
-        if d.textbbox((0,0),candidate,font=font)[2] > w*.78 and line:
-            lines.append(line); line=word
-        else: line=candidate
-    if line: lines.append(line)
-    y=panel_y+10
-    for line in lines[:2]:
-        d.text((int(w*.09),y),line,font=font,fill=(255,255,255))
-        y+=font_size+4
-    d.text((int(w*.09),int(h*.91)),"CINEFORGE  •  SCENE-BASED VIDEO",font=_font(max(9,w//75)),fill=(180,205,230))
+    d.rounded_rectangle((int(w*.05),int(h*.055),int(w*.95),int(h*.055+font_size*2.2)),radius=14,fill=(5,10,20))
+    d.text((int(w*.08),int(h*.075)),title,font=font,fill=(255,255,255))
+    if avatar_enabled:
+        cx,cy=int(w*.79),int(h*.68)
+        r=max(38,int(min(w,h)*.105))
+        d.ellipse((cx-r-5,cy-r-5,cx+r+5,cy+r+5),fill=(245,247,250),outline=(255,255,255),width=4)
+        d.ellipse((cx-r,cy-r,cx+r,cy+r),fill=(42,65,91))
+        d.ellipse((cx-int(r*.92),cy+int(r*.25),cx+int(r*.92),cy+int(r*1.55)),fill=(74,130,177))
+        d.rounded_rectangle((cx-int(r*.25),cy+int(r*.22),cx+int(r*.25),cy+int(r*.82)),radius=8,fill=(194,137,103))
+        d.ellipse((cx-int(r*.62),cy-int(r*.72),cx+int(r*.62),cy+int(r*.78)),fill=(218,165,128))
+        d.pieslice((cx-int(r*.68),cy-int(r*.82),cx+int(r*.68),cy+int(r*.45)),180,360,fill=(48,35,30))
+        eye_y=cy-int(r*.12)
+        d.ellipse((cx-int(r*.32),eye_y,cx-int(r*.20),eye_y+int(r*.12)),fill=(35,30,28))
+        d.ellipse((cx+int(r*.20),eye_y,cx+int(r*.32),eye_y+int(r*.12)),fill=(35,30,28))
+        mouth_y=cy+int(r*.39)
+        if speaking:
+            d.ellipse((cx-int(r*.16),mouth_y-int(r*.07),cx+int(r*.16),mouth_y+int(r*.19)),fill=(92,35,37))
+        else:
+            d.arc((cx-int(r*.18),mouth_y-int(r*.08),cx+int(r*.18),mouth_y+int(r*.12)),5,175,fill=(92,35,37),width=max(2,r//18))
+        d.rounded_rectangle((cx-r,int(cy+r*1.58),cx+r,int(cy+r*1.95)),radius=8,fill=(5,10,20))
+        d.text((cx-r+8,int(cy+r*1.62)),"AI HOST",font=_font(max(9,r//5)),fill=(255,255,255))
+    if subtitle:
+        subfont=_font(max(13,w//27))
+        words=subtitle.split(); lines=[]; line=""
+        for word in words:
+            candidate=(line+" "+word).strip()
+            if d.textbbox((0,0),candidate,font=subfont)[2] > w*.82 and line:
+                lines.append(line); line=word
+            else: line=candidate
+        if line: lines.append(line)
+        panel_top=int(h*.84)
+        d.rounded_rectangle((int(w*.05),panel_top,int(w*.95),int(h*.965)),radius=14,fill=(4,8,15))
+        line_h=max(18,w//24)
+        for idx,line in enumerate(lines[:2]):
+            tw=d.textbbox((0,0),line,font=subfont)[2]
+            d.text(((w-tw)//2,panel_top+8+idx*line_h),line,font=subfont,fill=(255,255,255))
     return im
 
 
-def generate_scene_video(prompt, output_path, duration=5, aspect_ratio="9:16", progress_callback=None):
-    prompt=(prompt or "").strip()
-    if len(prompt)<3: raise ValueError("Enter a longer video prompt.")
-    duration=max(3,min(int(duration),15))
-    if aspect_ratio=="16:9": w,h=854,480
-    elif aspect_ratio=="1:1": w,h=640,640
-    else: w,h=480,854
-    out=Path(output_path)
-    out.parent.mkdir(parents=True,exist_ok=True)
-    ffmpeg=imageio_ffmpeg.get_ffmpeg_exe()
-    command=[ffmpeg,"-y","-loglevel","error","-f","rawvideo","-vcodec","rawvideo",
-             "-s",f"{w}x{h}","-pix_fmt","rgb24","-r",str(FPS),"-i","-",
-             "-an","-c:v","libx264","-preset","ultrafast","-crf","27",
-             "-pix_fmt","yuv420p","-movflags","+faststart",str(out)]
-    proc=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
-    kind=_kind(prompt)
-    total=duration*FPS
+def _make_narration(text, wav_path, voice_language="en"):
+    engine = shutil.which("espeak-ng") or shutil.which("espeak")
+    if not engine:
+        raise RuntimeError("Narration engine is missing. Render must install espeak-ng before video generation.")
+    voice = "hi" if str(voice_language).lower().startswith("hi") else "en-us"
+    spoken = re.sub(r"\s+", " ", (text or "").strip())[:700] or "Welcome to CineForge."
+    result = subprocess.run([engine, "-v", voice, "-s", "165", "-w", str(wav_path), spoken],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    if result.returncode != 0 and voice != "en-us":
+        result = subprocess.run([engine, "-v", "en-us", "-s", "165", "-w", str(wav_path), spoken],
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    if result.returncode != 0:
+        raise RuntimeError("Text-to-speech failed: " + result.stderr.decode("utf-8", "replace")[-500:])
+    with wave.open(str(wav_path), "rb") as audio:
+        return audio.getnframes() / float(audio.getframerate()), spoken
+
+
+def _subtitle_chunks(text, duration):
+    words = text.split()
+    if not words:
+        return []
+    groups = [words[i:i+7] for i in range(0, len(words), 7)]
+    total = sum(len(g) for g in groups)
+    cursor = 0.0
+    result = []
+    for group in groups:
+        span = duration * len(group) / total
+        result.append((cursor, cursor + span, " ".join(group)))
+        cursor += span
+    return result
+
+
+def _subtitle_at(chunks, seconds):
+    for start, end, caption in chunks:
+        if start <= seconds < end:
+            return caption
+    return chunks[-1][2] if chunks else ""
+
+
+def generate_scene_video(prompt, output_path, duration=5, aspect_ratio="9:16",
+                         progress_callback=None, voice_language="en", avatar_enabled=True):
+    prompt = (prompt or "").strip()
+    if len(prompt) < 3:
+        raise ValueError("Enter a longer video prompt.")
+    duration = max(3, min(int(duration), 15))
+    if aspect_ratio == "16:9":
+        w, h = 854, 480
+    elif aspect_ratio == "1:1":
+        w, h = 640, 640
+    else:
+        w, h = 480, 854
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    wav_path = out.with_suffix(".narration.wav")
+    silent_path = out.with_suffix(".silent.mp4")
+    narration_duration, narration_text = _make_narration(prompt, wav_path, voice_language)
+    video_duration = max(duration, min(30, int(math.ceil(narration_duration))))
+    chunks = _subtitle_chunks(narration_text, narration_duration)
+    command = [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-vcodec", "rawvideo",
+               "-s", f"{w}x{h}", "-pix_fmt", "rgb24", "-r", str(FPS), "-i", "-",
+               "-an", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "27",
+               "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(silent_path)]
+    proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    kind = _kind(prompt)
+    total = video_duration * FPS
     try:
         for frame in range(total):
-            t=frame/FPS
-            shot=min(2,int(frame/max(1,total/3)))
-            im=_scene_frame(kind,prompt,w,h,t,shot)
+            t = frame / FPS
+            shot = min(2, int(frame / max(1, total / 3)))
+            caption = _subtitle_at(chunks, t)
+            speaking = t < narration_duration and (int(t * 5) % 2 == 0)
+            im = _scene_frame(kind, prompt, w, h, t, shot, caption, speaking, avatar_enabled)
             proc.stdin.write(im.tobytes())
-            if progress_callback and frame%max(1,FPS//2)==0:
-                progress_callback(10+int(82*frame/total),"Rendering scene-based animation with Python and FFmpeg")
+            if progress_callback and frame % max(1, FPS // 2) == 0:
+                progress_callback(10 + int(70 * frame / total), "Rendering presenter, subtitles and animated scenes")
         proc.stdin.close()
-        error=proc.stderr.read().decode("utf-8","replace")[-1200:]
-        code=proc.wait(timeout=120)
-        if code!=0: raise RuntimeError("FFmpeg could not encode the scene video: "+error)
+        error = proc.stderr.read().decode("utf-8", "replace")[-1200:]
+        code = proc.wait(timeout=150)
+        if code != 0:
+            raise RuntimeError("FFmpeg could not encode the scene video: " + error)
+        if progress_callback:
+            progress_callback(84, "Adding spoken narration to the MP4")
+        mux = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(silent_path), "-i", str(wav_path),
+                              "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
+                              "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(out)],
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
+        if mux.returncode != 0:
+            raise RuntimeError("Could not attach narration audio: " + mux.stderr.decode("utf-8", "replace")[-1000:])
     except Exception:
-        if proc.poll() is None: proc.kill()
+        if proc.poll() is None:
+            proc.kill()
         raise
-    if not out.is_file() or out.stat().st_size<1000:
-        raise RuntimeError("Scene renderer did not produce a valid video file.")
+    finally:
+        for temp in (silent_path, wav_path):
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
+    if not out.is_file() or out.stat().st_size < 1000:
+        raise RuntimeError("Presenter renderer did not produce a valid MP4.")
     with out.open("rb") as f:
-        if b"ftyp" not in f.read(64): raise RuntimeError("Scene renderer output is not an MP4.")
-    if progress_callback: progress_callback(98,"Validating scene-based MP4")
+        if b"ftyp" not in f.read(64):
+            raise RuntimeError("Presenter renderer output is not an MP4.")
+    if progress_callback:
+        progress_callback(98, "Validating narrated presenter MP4")
     return out.read_bytes()
