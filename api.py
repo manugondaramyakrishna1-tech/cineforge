@@ -293,7 +293,7 @@ def prompt_analysis(req: PromptAnalysisRequest):
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
-    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
     if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
     duration=min(float(req.duration),5.0) if provider == "wan22_zerogpu" else (min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration))
