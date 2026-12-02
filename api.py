@@ -96,7 +96,7 @@ def health(): return {"status":"ok","service":"CineForge Video API"}
 @app.get("/runtime/diagnostics")
 def diagnostics():
     cfg=configuration_status()
-    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","ltx_zerogpu").strip().lower()
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
     verified_jobs=[]
     for job in jobs.values():
         if job.get("status") != "completed":
@@ -112,6 +112,31 @@ def diagnostics():
         except OSError:
             continue
     generation_verified=bool(verified_jobs)
+    if provider == "scene_fallback":
+        return {
+            "backend":"cineforge_local_narrated_scene_renderer",
+            "provider":"CineForge illustrated presenter + offline text-to-speech",
+            "model_id":"Pillow + FFmpeg + eSpeak NG",
+            "endpoint_configured":True,
+            "configuration_complete":True,
+            "generation_ready":generation_verified,
+            "generation_verified":generation_verified,
+            "scene_fallback_available":True,
+            "avatar_available":True,
+            "voice_narration_available":True,
+            "scene_fallback":"Animated scenes with an illustrated presenter, spoken narration and timed subtitles; not photorealistic AI footage.",
+            "cuda_available":False,
+            "runtime_mode":"local_cpu_scene_composition",
+            "bridge_is_optional":True,
+            "bridge_worker_required":False,
+            "checks":{
+                "api":"online",
+                "presenter_renderer":"available",
+                "voice_narration":"available",
+                "real_video_generation":"verified" if generation_verified else "not yet verified"
+            },
+            "hint":"CineForge will render an illustrated presenter, voice narration, subtitles and animated scenes directly on this service."
+        }
     if provider == "ltx_zerogpu":
         return {
             "backend":"huggingface_spaces_ltx_zerogpu",
@@ -211,7 +236,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
-    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","ltx_zerogpu").strip().lower()
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
     if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
     duration=min(float(req.duration),8.0) if provider == "ltx_zerogpu" else int(req.duration)
