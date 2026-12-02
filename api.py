@@ -92,7 +92,51 @@ def health(): return {"status":"ok","service":"CineForge Video API"}
 @app.get("/runtime/diagnostics")
 def diagnostics():
     cfg=configuration_status()
-    return {"backend":"google_vertex_ai_gemini_omni" if cfg["configured"] else "unavailable","provider":"Google Gemini Omni","model_id":MODEL_ID,"endpoint_configured":cfg["configured"],"google_cloud_project_configured":cfg["project_configured"],"google_credentials_configured":cfg["credentials_configured"],"generation_ready":cfg["configured"],"generation_verified":False,"cuda_available":False,"runtime_mode":"managed_cloud_inference","bridge_is_optional":True,"bridge_worker_required":False,"checks":{"api":"online","model_runtime":"configured" if cfg["configured"] else "not configured","real_video_generation":"not yet verified"},"hint":cfg["hint"]}
+    # Configuration is not proof of provider access. Only count a prior job
+    # when its output still exists and passes a basic MP4 container check.
+    verified_jobs=[]
+    for job in jobs.values():
+        if job.get("status") != "completed":
+            continue
+        video_path=job.get("video_path")
+        try:
+            p=Path(video_path) if video_path else None
+            if p and p.is_file():
+                with p.open("rb") as video:
+                    header=video.read(64)
+                if len(header) >= 12 and b"ftyp" in header:
+                    verified_jobs.append(job)
+        except OSError:
+            continue
+    generation_verified=bool(verified_jobs)
+    configured=bool(cfg.get("configured"))
+    if generation_verified:
+        hint="A generated MP4 passed CineForge's file validation and is available."
+    elif configured:
+        hint="Google Cloud project and credentials are configured, but provider access, billing status, and real video generation are not verified. A successful MP4 job is required."
+    else:
+        hint=cfg.get("hint","Google Cloud project or credentials are not configured.")
+    return {
+        "backend":"google_vertex_ai_gemini_omni_configured" if configured else "unavailable",
+        "provider":"Google Gemini Omni",
+        "model_id":MODEL_ID,
+        "endpoint_configured":configured,
+        "google_cloud_project_configured":bool(cfg.get("project_configured")),
+        "google_credentials_configured":bool(cfg.get("credentials_configured")),
+        "configuration_complete":configured,
+        "generation_ready":generation_verified,
+        "generation_verified":generation_verified,
+        "cuda_available":False,
+        "runtime_mode":"managed_cloud_inference",
+        "bridge_is_optional":True,
+        "bridge_worker_required":False,
+        "checks":{
+            "api":"online",
+            "model_runtime":"credentials_configured_access_unverified" if configured and not generation_verified else ("verified_mp4_available" if generation_verified else "not configured"),
+            "real_video_generation":"verified" if generation_verified else "not yet verified"
+        },
+        "hint":hint
+    }
 
 def run_gemini_job(job_id, prompt, duration, aspect_ratio, resolution):
     j=jobs[job_id]
