@@ -193,7 +193,7 @@ def _subtitle_at(chunks, seconds):
     for start, end, caption in chunks:
         if start <= seconds < end:
             return caption
-    return chunks[-1][2] if chunks else ""
+    return ""
 
 
 def generate_scene_video(prompt, output_path, duration=5, aspect_ratio="9:16",
@@ -242,7 +242,7 @@ def generate_scene_video(prompt, output_path, duration=5, aspect_ratio="9:16",
             progress_callback(84, "Adding spoken narration to the MP4")
         mux = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(silent_path), "-i", str(wav_path),
                               "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac",
-                              "-b:a", "128k", "-shortest", "-movflags", "+faststart", str(out)],
+                              "-b:a", "128k", "-t", str(video_duration), "-movflags", "+faststart", str(out)],
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=90)
         if mux.returncode != 0:
             raise RuntimeError("Could not attach narration audio: " + mux.stderr.decode("utf-8", "replace")[-1000:])
