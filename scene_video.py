@@ -161,7 +161,12 @@ def _make_narration(text, wav_path, voice_language="en"):
     engine = shutil.which("espeak-ng") or shutil.which("espeak")
     if not engine:
         raise RuntimeError("Narration engine is missing. Render must install espeak-ng before video generation.")
-    voice = "hi" if str(voice_language).lower().startswith("hi") else "en-us"
+    language = str(voice_language or "en").lower().split("-")[0]
+    voices = {
+        "en": "en-us", "hi": "hi", "bn": "bn", "gu": "gu", "kn": "kn",
+        "ml": "ml", "mr": "mr", "pa": "pa", "ta": "ta", "te": "te", "ur": "ur"
+    }
+    voice = voices.get(language, "en-us")
     spoken = re.sub(r"\s+", " ", (text or "").strip())[:700] or "Welcome to CineForge."
     result = subprocess.run([engine, "-v", voice, "-s", "165", "-w", str(wav_path), spoken],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
