@@ -27,12 +27,13 @@ def _progress(callback, value, stage):
 
 def _video_dimensions(aspect_ratio):
     # LTX-2.5 requires dimensions divisible by 64.
-    # Use the supported 832-pixel short-side presets.
+    # Use the smallest supported /64-grid dimensions to reduce ZeroGPU
+    # reservation. These are 512px short-side test presets.
     if aspect_ratio == "16:9":
-        return 832, 1472  # height, width
+        return 512, 768  # height, width
     if aspect_ratio == "1:1":
-        return 832, 832
-    return 1472, 832  # height, width
+        return 512, 512
+    return 768, 512  # height, width
 
 
 def _read_completed_event(response, progress_callback=None):
@@ -62,7 +63,16 @@ def _read_completed_event(response, progress_callback=None):
                     detail = decoded.get("message") or decoded.get("error") or str(decoded)
                 else:
                     detail = str(decoded)
-                raise RuntimeError(f"LTX-2.5 Space queue error: {detail[:900]}")
+                detail_text = str(detail)
+                if "requested gpu duration" in detail_text.lower() and "maximum allowed" in detail_text.lower():
+                    raise RuntimeError(
+                        "Hugging Face ZeroGPU rejected this task because its estimated GPU "
+                        "reservation exceeds the free-tier limit. CineForge now requests a "
+                        "1-second clip at the minimum supported resolution; if this is still "
+                        "rejected, the account's remaining free GPU allowance is too low. "
+                        "No MP4 was generated. No subscription or billing was enabled."
+                    )
+                raise RuntimeError(f"LTX-2.5 Space queue error: {detail_text[:900]}")
             if event_name == "complete":
                 try:
                     return json.loads(payload_text)
@@ -105,8 +115,10 @@ def generate_ltx_video(prompt, duration=3, aspect_ratio="9:16", progress_callbac
     if not prompt:
         raise RuntimeError("Prompt is required.")
 
-    # Official LTX-2.5 Space exposes 1–5 second clips in 0.5-second steps.
-    duration = max(1.0, min(float(duration or 3), 5.0))
+    # Free ZeroGPU rejected the former 5s / 832px request at 272s.
+    # Use the minimum supported clip and dimensions for a low-quota smoke test.
+    # This is a real model-generated clip, but intentionally only 1 second.
+    duration = 1.0
     duration = round(duration * 2) / 2
     height, width = _video_dimensions(aspect_ratio)
     seed = random.randint(0, 2**31 - 1)
