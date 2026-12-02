@@ -80,6 +80,12 @@ def home():
         raise HTTPException(500, "CineForge UI file mobile.html is missing")
     return HTMLResponse(page.read_text(encoding="utf-8").replace("</body>", '<script src="/worker_panel.js"></script></body>'))
 
+@app.get("/worker_panel.js")
+def worker_panel_script():
+    script=Path(__file__).resolve().parent / "worker_panel.js"
+    if not script.is_file(): raise HTTPException(404,"Worker panel script is missing")
+    return FileResponse(script,media_type="application/javascript")
+
 @app.get("/health")
 def health(): return {"status":"ok","service":"CineForge Video API"}
 
