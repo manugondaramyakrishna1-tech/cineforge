@@ -1,7 +1,7 @@
-"""Client for the public Lightricks LTX Video ZeroGPU Space.
+"""Client for the official Lightricks LTX-2.3 ZeroGPU Space.
 
-This uses the Space's public Gradio queue API, not Hugging Face Inference
-Providers. Availability and anonymous shared quota are best-effort.
+Uses the Space's public Gradio queue API. Shared GPU availability and quota
+are best-effort; successful submission is not proof of successful generation.
 """
 import json
 import random
@@ -9,8 +9,8 @@ from urllib.parse import quote, urljoin, urlparse
 
 import requests
 
-SPACE_URL = "https://lightricks-ltx-video-distilled.hf.space"
-API_NAME = "text_to_video"
+SPACE_URL = "https://lightricks-ltx-2-3.hf.space"
+API_NAME = "generate_video"
 MAX_VIDEO_BYTES = 100 * 1024 * 1024
 
 
@@ -20,11 +20,13 @@ def _progress(callback, value, stage):
 
 
 def _video_dimensions(aspect_ratio):
+    # Current Space presets are width x height. Keep the first test at its
+    # lower-resolution presets to reduce GPU time and memory pressure.
     if aspect_ratio == "16:9":
-        return 512, 896
+        return 512, 768  # height, width
     if aspect_ratio == "1:1":
-        return 704, 704
-    return 896, 512
+        return 768, 768
+    return 768, 512  # height, width
 
 
 def _read_completed_event(response, progress_callback=None):
@@ -32,33 +34,29 @@ def _read_completed_event(response, progress_callback=None):
     for raw_line in response.iter_lines():
         if not raw_line:
             continue
-        if isinstance(raw_line, bytes):
-            line = raw_line.decode("utf-8", errors="replace").strip()
-        else:
-            line = str(raw_line).strip()
+        line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, bytes) else str(raw_line).strip()
         if line.startswith("event:"):
             event_name = line.split(":", 1)[1].strip()
         elif line.startswith("data:"):
             payload_text = line.split(":", 1)[1].strip()
             if event_name == "error":
-                raise RuntimeError(f"LTX ZeroGPU generation failed: {payload_text[:900]}")
+                detail = payload_text or "(empty error payload)"
+                raise RuntimeError(f"LTX-2.3 Space queue error: {detail[:900]}")
             if event_name == "complete":
                 try:
                     return json.loads(payload_text)
                 except json.JSONDecodeError as exc:
-                    raise RuntimeError("LTX Space returned invalid completion data.") from exc
+                    raise RuntimeError(f"LTX-2.3 returned invalid completion data: {payload_text[:300]}") from exc
             if event_name in ("generating", "heartbeat"):
-                _progress(progress_callback, 55, "LTX Video is generating your sample")
-    raise RuntimeError("LTX Space closed the queue stream before returning a completed video.")
+                _progress(progress_callback, 55, "LTX-2.3 is generating your sample")
+            event_name = None
+    raise RuntimeError("LTX-2.3 Space closed the queue stream without a completion event.")
 
 
 def _resolve_video_url(file_info):
     if isinstance(file_info, str):
         raw = file_info
-        if raw.startswith("http://") or raw.startswith("https://"):
-            url = raw
-        else:
-            url = urljoin(SPACE_URL + "/", "gradio_api/file=" + quote(raw, safe="/"))
+        url = raw if raw.startswith(("http://", "https://")) else urljoin(SPACE_URL + "/", "gradio_api/file=" + quote(raw, safe="/"))
     elif isinstance(file_info, dict):
         raw_url = file_info.get("url")
         raw_path = file_info.get("path")
@@ -67,18 +65,13 @@ def _resolve_video_url(file_info):
         elif raw_path:
             url = urljoin(SPACE_URL + "/", "gradio_api/file=" + quote(str(raw_path), safe="/"))
         else:
-            raise RuntimeError("LTX Space completed but returned no downloadable video URL.")
+            raise RuntimeError(f"LTX-2.3 completed without a downloadable video file: {str(file_info)[:300]}")
     else:
-        raise RuntimeError("LTX Space returned an unsupported video result.")
+        raise RuntimeError("LTX-2.3 did not return a video file. The Space may have failed during GPU inference or returned an empty output.")
     parsed = urlparse(url)
     host = (parsed.hostname or "").lower()
-    if parsed.scheme != "https" or not (
-        host == "hf.space"
-        or host.endswith(".hf.space")
-        or host == "huggingface.co"
-        or host.endswith(".huggingface.co")
-    ):
-        raise RuntimeError("LTX Space returned an unexpected video download host.")
+    if parsed.scheme != "https" or not (host == "hf.space" or host.endswith(".hf.space") or host == "huggingface.co" or host.endswith(".huggingface.co")):
+        raise RuntimeError("LTX-2.3 returned an unexpected video download host.")
     return url
 
 
@@ -87,83 +80,69 @@ def generate_ltx_video(prompt, duration=3, aspect_ratio="9:16", progress_callbac
     if not prompt:
         raise RuntimeError("Prompt is required.")
 
-    # The public Space accepts 0.3–8.5 seconds. CineForge uses short test
-    # durations to fit the shared free GPU quota.
-    duration = max(0.3, min(float(duration or 3), 8.0))
+    # The current Space accepts 1–10 seconds. Start with a short low-resolution
+    # clip; its GPU function has a 75-second allocation window.
+    duration = max(1.0, min(float(duration or 1), 3.0))
     height, width = _video_dimensions(aspect_ratio)
-    seed = random.randint(0, 2**32 - 1)
+    seed = random.randint(0, 2**31 - 1)
 
-    # Positional values follow the current official Space handler signature:
-    # prompt, negative_prompt, image_path, video_path, height, width, mode,
-    # duration, frames_to_use, seed, randomize_seed, guidance_scale,
-    # improve_texture.
-    data = [
-        prompt,
-        "worst quality, blurry, distorted, watermark, inconsistent motion",
-        None,
-        None,
-        height,
-        width,
-        "text-to-video",
-        duration,
-        9,
-        seed,
-        True,
-        1.0,
-        False,
-    ]
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    # Verified against Lightricks/LTX-2-3/app.py:
+    # generate_video(input_image, prompt, duration, enhance_prompt,
+    #                seed, randomize_seed, height, width)
+    data = [None, prompt, duration, False, seed, True, height, width]
     submit_url = f"{SPACE_URL}/gradio_api/call/{API_NAME}"
-    _progress(progress_callback, 8, "Submitting to the public LTX ZeroGPU queue")
+    _progress(progress_callback, 8, "Submitting to the official LTX-2.3 ZeroGPU queue")
     try:
         submitted = requests.post(
-            submit_url, json={"data": data}, headers=headers, timeout=(15, 60)
+            submit_url,
+            json={"data": data},
+            headers={"Accept": "application/json"},
+            timeout=(15, 60),
         )
     except requests.RequestException as exc:
-        raise RuntimeError(f"Could not reach the LTX public Space: {exc}") from exc
+        raise RuntimeError(f"Could not reach the official LTX-2.3 Space: {exc}") from exc
     if submitted.status_code >= 400:
-        raise RuntimeError(
-            f"LTX public Space rejected the request (HTTP {submitted.status_code}): "
-            f"{submitted.text[:700]}"
-        )
+        raise RuntimeError(f"LTX-2.3 rejected the request (HTTP {submitted.status_code}): {submitted.text[:700]}")
     try:
-        event_id = submitted.json().get("event_id")
+        submit_data = submitted.json()
     except ValueError as exc:
-        raise RuntimeError("LTX Space returned an invalid queue response.") from exc
+        raise RuntimeError(f"LTX-2.3 returned a non-JSON queue response (HTTP {submitted.status_code}): {submitted.text[:300]}") from exc
+    event_id = submit_data.get("event_id") if isinstance(submit_data, dict) else None
     if not event_id:
-        raise RuntimeError("LTX Space did not return a queue event ID.")
+        raise RuntimeError(f"LTX-2.3 did not return a queue event ID: {str(submit_data)[:500]}")
 
-    _progress(progress_callback, 18, "Waiting for shared GPU capacity")
-    result_url = f"{submit_url}/{event_id}"
+    _progress(progress_callback, 18, "Waiting for shared ZeroGPU capacity")
     try:
         with requests.get(
-            result_url,
+            f"{submit_url}/{event_id}",
             headers={"Accept": "text/event-stream"},
             stream=True,
             timeout=(20, 600),
-        ) as result_response:
-            if result_response.status_code >= 400:
-                raise RuntimeError(
-                    f"LTX queue polling failed (HTTP {result_response.status_code}): "
-                    f"{result_response.text[:700]}"
-                )
-            payload = _read_completed_event(result_response, progress_callback)
+        ) as response:
+            if response.status_code >= 400:
+                body = response.text[:700]
+                raise RuntimeError(f"LTX-2.3 queue polling failed (HTTP {response.status_code}): {body}")
+            payload = _read_completed_event(response, progress_callback)
     except requests.RequestException as exc:
-        raise RuntimeError(f"Lost connection while waiting for LTX video: {exc}") from exc
+        raise RuntimeError(f"Connection lost while waiting for LTX-2.3: {exc}") from exc
 
+    # Gradio returns [video_output, seed]. The Space's handler catches internal
+    # model errors and returns (None, seed), so detect that explicitly.
     if not isinstance(payload, list) or not payload:
-        raise RuntimeError("LTX Space returned an empty video result.")
+        raise RuntimeError(f"LTX-2.3 returned an unexpected result structure: {str(payload)[:500]}")
+    if payload[0] is None:
+        raise RuntimeError("LTX-2.3 accepted the job but returned no video file. Its GPU inference likely failed or timed out; check the public Space status and try again later.")
     video_url = _resolve_video_url(payload[0])
+
     _progress(progress_callback, 88, "Downloading and validating the generated MP4")
     try:
-        with requests.get(video_url, stream=True, timeout=(20, 180)) as video_response:
-            video_response.raise_for_status()
-            content_length = video_response.headers.get("Content-Length")
+        with requests.get(video_url, stream=True, timeout=(20, 180)) as response:
+            response.raise_for_status()
+            content_length = response.headers.get("Content-Length")
             if content_length and int(content_length) > MAX_VIDEO_BYTES:
                 raise RuntimeError("Generated video exceeds CineForge's 100 MB limit.")
-            chunks = []
-            total = 0
-            for chunk in video_response.iter_content(chunk_size=1024 * 256):
+            chunks, total = [], 0
+            for chunk in response.iter_content(chunk_size=256 * 1024):
                 if not chunk:
                     continue
                 total += len(chunk)
@@ -172,9 +151,9 @@ def generate_ltx_video(prompt, duration=3, aspect_ratio="9:16", progress_callbac
                 chunks.append(chunk)
             video_bytes = b"".join(chunks)
     except requests.RequestException as exc:
-        raise RuntimeError(f"Could not download the generated LTX video: {exc}") from exc
+        raise RuntimeError(f"Could not download the LTX-2.3 video: {exc}") from exc
 
     if len(video_bytes) < 100 or b"ftyp" not in video_bytes[:64]:
-        raise RuntimeError("LTX Space output did not pass MP4 container validation.")
+        raise RuntimeError("LTX-2.3 output failed MP4 container validation.")
     _progress(progress_callback, 96, "MP4 validation passed")
     return video_bytes
