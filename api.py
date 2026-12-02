@@ -195,7 +195,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
                 raise RuntimeError(primary_error or "AI video provider is unavailable and scene fallback is disabled.")
             report(12,"AI video unavailable; switching to built-in Python scene renderer")
             path=OUTPUT_DIR/(job_id+".mp4")
-            video_bytes=generate_scene_video(prompt=prompt,output_path=str(path),duration=j.get("settings",{}).get("requested_duration",duration),aspect_ratio=aspect_ratio,progress_callback=report)
+            video_bytes=generate_scene_video(prompt=prompt,output_path=str(path),duration=j.get("settings",{}).get("requested_duration",duration),aspect_ratio=aspect_ratio,progress_callback=report,voice_language=j.get("settings",{}).get("voice_language","en"),avatar_enabled=j.get("settings",{}).get("avatar_enabled",True))
             j["settings"]["generation_mode"]="scene_based"
             j["settings"]["fallback_reason"]=primary_error or "Scene-based mode selected."
         if len(video_bytes)<100 or b"ftyp" not in video_bytes[:64]:
