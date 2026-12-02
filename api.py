@@ -9,6 +9,7 @@ from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enha
 from inference_engine import inference_engine_status
 from gemini_omni import generate_video, configuration_status
 from ltx_zerogpu import generate_ltx_video
+from wan22_zerogpu import generate_wan22_video
 from scene_video import generate_scene_video
 
 MODEL_ID = "Lightricks/LTX-2.5 (22B Distilled)"
@@ -106,7 +107,7 @@ def health(): return {"status":"ok","service":"CineForge Video API"}
 @app.get("/runtime/diagnostics")
 def diagnostics():
     cfg=configuration_status()
-    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
     verified_jobs=[]
     for job in jobs.values():
         if job.get("status") != "completed":
@@ -146,6 +147,25 @@ def diagnostics():
                 "real_video_generation":"verified" if generation_verified else "not yet verified"
             },
             "hint":"CineForge will render an illustrated presenter, voice narration, subtitles and animated scenes directly on this service."
+        }
+    if provider == "wan22_zerogpu":
+        return {
+            "backend":"huggingface_spaces_wan22_zerogpu",
+            "provider":"Wan 2.2 Remix SFW via public Hugging Face Space",
+            "model_id":"FX-FeiHou/wan2.2-Remix",
+            "endpoint_configured":True,
+            "configuration_complete":True,
+            "generation_ready":generation_verified,
+            "generation_verified":generation_verified,
+            "scene_fallback_available":True,
+            "scene_fallback":"Python + Pillow + FFmpeg CPU renderer; stylized motion graphics, not photorealistic AI footage",
+            "cuda_available":False,
+            "runtime_mode":"shared_public_zero_gpu",
+            "bridge_is_optional":True,
+            "bridge_worker_required":False,
+            "checks":{"api":"online","model_runtime":"public_space_endpoint_configured","real_video_generation":"verified" if generation_verified else "not yet verified"},
+            "quota_note":"Shared public ZeroGPU capacity is limited. The Space is a personal non-commercial demo; output rights for its Remix weights are unresolved.",
+            "hint":"CineForge submits text-to-video prompts to the Wan 2.2 public Space. A completed MP4 is required to verify generation."
         }
     if provider == "ltx_zerogpu":
         return {
@@ -209,7 +229,15 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     try:
         video_bytes=None
         primary_error=None
-        if provider == "ltx_zerogpu":
+        if provider == "wan22_zerogpu":
+            try:
+                j.update(status="running",progress=5,updated_at=stamp(),stage="Trying Wan 2.2 realistic AI video generation"); save_job(j)
+                video_bytes=generate_wan22_video(prompt=prompt,duration=duration,progress_callback=report)
+                j["settings"]["generation_mode"]="ai_video"
+            except Exception as exc:
+                logger.exception("Wan 2.2 generation failed; job_id=%s provider=%s", job_id, provider)
+                primary_error=str(exc)[:800]
+        elif provider == "ltx_zerogpu":
             try:
                 j.update(status="running",progress=5,updated_at=stamp(),stage="Trying LTX-2.5 low-quota AI video generation"); save_job(j)
                 video_bytes=generate_ltx_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,progress_callback=report)
@@ -266,15 +294,15 @@ def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
     provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","scene_fallback").strip().lower()
-    if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
+    if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
-    duration=min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration)
+    duration=min(float(req.duration),5.0) if provider == "wan22_zerogpu" else (min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration))
     now=stamp(); jid=str(uuid.uuid4())
-    provider_label={"ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
+    provider_label={"wan22_zerogpu":"Wan 2.2 Remix · Hugging Face ZeroGPU (1–5 sec)","ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
     j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,"generation_mode":"pending",**req.settings}}
     with lock: jobs[jid]=j; save_job(j)
     threading.Thread(target=run_video_job,args=(jid,prompt,duration,req.aspect_ratio,req.resolution),daemon=True).start()
-    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else "CineForge Python scene renderer"),"effective_duration_seconds":duration}
+    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":"FX-FeiHou/wan2.2-Remix" if provider=="wan22_zerogpu" else (MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else "CineForge Python scene renderer")),"effective_duration_seconds":duration}
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id:str):
