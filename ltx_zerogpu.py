@@ -5,6 +5,7 @@ are best-effort; successful submission is not proof of successful generation.
 """
 import json
 import random
+import time
 from urllib.parse import quote, urljoin, urlparse
 
 import requests
@@ -12,6 +13,11 @@ import requests
 SPACE_URL = "https://lightricks-ltx-2-3.hf.space"
 API_NAME = "generate_video"
 MAX_VIDEO_BYTES = 100 * 1024 * 1024
+
+
+class _TransientQueueError(RuntimeError):
+    """The Space queue returned an empty error event; a fresh submission may work."""
+
 
 
 def _progress(callback, value, stage):
@@ -46,7 +52,7 @@ def _read_completed_event(response, progress_callback=None):
                 except (TypeError, json.JSONDecodeError):
                     decoded = detail
                 if decoded is None or decoded == "null":
-                    raise RuntimeError(
+                    raise _TransientQueueError(
                         "The public LTX-2.3 ZeroGPU queue failed before returning an error "
                         "message. This is an upstream Space/queue failure, not a prompt "
                         "validation error. No video was generated; check the public Space "
@@ -106,40 +112,56 @@ def generate_ltx_video(prompt, duration=3, aspect_ratio="9:16", progress_callbac
     #                seed, randomize_seed, height, width)
     data = [None, prompt, duration, False, seed, True, height, width]
     submit_url = f"{SPACE_URL}/gradio_api/call/{API_NAME}"
-    _progress(progress_callback, 8, "Submitting to the official LTX-2.3 ZeroGPU queue")
-    try:
-        submitted = requests.post(
-            submit_url,
-            json={"data": data},
-            headers={"Accept": "application/json"},
-            timeout=(15, 60),
-        )
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Could not reach the official LTX-2.3 Space: {exc}") from exc
-    if submitted.status_code >= 400:
-        raise RuntimeError(f"LTX-2.3 rejected the request (HTTP {submitted.status_code}): {submitted.text[:700]}")
-    try:
-        submit_data = submitted.json()
-    except ValueError as exc:
-        raise RuntimeError(f"LTX-2.3 returned a non-JSON queue response (HTTP {submitted.status_code}): {submitted.text[:300]}") from exc
-    event_id = submit_data.get("event_id") if isinstance(submit_data, dict) else None
-    if not event_id:
-        raise RuntimeError(f"LTX-2.3 did not return a queue event ID: {str(submit_data)[:500]}")
 
-    _progress(progress_callback, 18, "Waiting for shared ZeroGPU capacity")
-    try:
-        with requests.get(
-            f"{submit_url}/{event_id}",
-            headers={"Accept": "text/event-stream"},
-            stream=True,
-            timeout=(20, 600),
-        ) as response:
-            if response.status_code >= 400:
-                body = response.text[:700]
-                raise RuntimeError(f"LTX-2.3 queue polling failed (HTTP {response.status_code}): {body}")
-            payload = _read_completed_event(response, progress_callback)
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Connection lost while waiting for LTX-2.3: {exc}") from exc
+    # A null Gradio error event means the upstream queue died before it could
+    # report a model error. Retry once with a NEW event ID; never reuse a dead
+    # queue event or loop indefinitely.
+    payload = None
+    for attempt in range(2):
+        _progress(progress_callback, 8, "Submitting to the official LTX-2.3 ZeroGPU queue")
+        try:
+            try:
+                submitted = requests.post(
+                    submit_url,
+                    json={"data": data},
+                    headers={"Accept": "application/json"},
+                    timeout=(15, 60),
+                )
+            except requests.RequestException as exc:
+                raise RuntimeError(f"Could not reach the official LTX-2.3 Space: {exc}") from exc
+            if submitted.status_code >= 400:
+                raise RuntimeError(f"LTX-2.3 rejected the request (HTTP {submitted.status_code}): {submitted.text[:700]}")
+            try:
+                submit_data = submitted.json()
+            except ValueError as exc:
+                raise RuntimeError(f"LTX-2.3 returned a non-JSON queue response (HTTP {submitted.status_code}): {submitted.text[:300]}") from exc
+            event_id = submit_data.get("event_id") if isinstance(submit_data, dict) else None
+            if not event_id:
+                raise RuntimeError(f"LTX-2.3 did not return a queue event ID: {str(submit_data)[:500]}")
+
+            _progress(progress_callback, 18, "Waiting for shared ZeroGPU capacity")
+            try:
+                with requests.get(
+                    f"{submit_url}/{event_id}",
+                    headers={"Accept": "text/event-stream"},
+                    stream=True,
+                    timeout=(20, 600),
+                ) as response:
+                    if response.status_code >= 400:
+                        body = response.text[:700]
+                        raise RuntimeError(f"LTX-2.3 queue polling failed (HTTP {response.status_code}): {body}")
+                    payload = _read_completed_event(response, progress_callback)
+                break
+            except requests.RequestException as exc:
+                raise RuntimeError(f"Connection lost while waiting for LTX-2.3: {exc}") from exc
+        except _TransientQueueError as exc:
+            if attempt == 1:
+                raise RuntimeError(
+                    "The LTX-2.3 public queue failed twice, including one automatic retry. "
+                    "No MP4 was generated. The upstream Space must recover before CineForge can retry."
+                ) from exc
+            _progress(progress_callback, 12, "Queue returned an empty error; retrying once with a fresh request")
+            time.sleep(3)
 
     # Gradio returns [video_output, seed]. The Space's handler catches internal
     # model errors and returns (None, seed), so detect that explicitly.
