@@ -3,7 +3,7 @@ import uuid, threading, sqlite3, json, time, os, secrets
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
 from inference_engine import inference_engine_status
@@ -70,6 +70,14 @@ class FailRequest(BaseModel):
 
 app=FastAPI(title="CineForge Video API",version="1.0")
 init_db(); ensure_columns(); reload_jobs()
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    """Serve the CineForge browser UI instead of FastAPI 404 JSON."""
+    page = Path(__file__).resolve().parent / "mobile.html"
+    if not page.is_file():
+        raise HTTPException(500, "CineForge UI file mobile.html is missing")
+    return HTMLResponse(page.read_text(encoding="utf-8"))
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"CineForge Video API"}
