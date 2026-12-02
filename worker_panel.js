@@ -1,0 +1,14 @@
+// CineForge in-app GPU worker controls. The token is held only in this page's memory.
+(()=>{
+const main=document.querySelector('main');if(!main||document.getElementById('workerPanel'))return;
+const panel=document.createElement('section');panel.id='workerPanel';panel.className='card';
+panel.innerHTML='<h2>GPU Worker</h2><p>Manage the connected GPU processor from CineForge.</p><label>Worker access token</label><input id="workerToken" type="password" autocomplete="off" placeholder="Enter the server-side bridge token" style="width:100%;padding:12px;background:#242424;color:white;border:1px solid #555;border-radius:12px"><div class="jobtools"><button id="workerConnect" type="button">Connect</button><button id="workerStart" type="button" disabled>Start processing</button><button id="workerStop" type="button" disabled>Pause processing</button></div><div id="workerState">Not connected</div><small>The GPU worker process must already be installed and running on a compatible GPU host. This panel controls its job processing; it does not create GPU hardware on Render.</small>';
+const editor=document.getElementById('editorCard');if(editor)editor.after(panel);else main.append(panel);
+const $=id=>document.getElementById(id),state=$('workerState');let token='';
+async function request(path,method='GET',body){const r=await fetch(path,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||('HTTP '+r.status));return d}
+async function refresh(){try{const d=await request('/bridge/status');state.textContent='Worker: '+(d.worker_online?'ONLINE':'OFFLINE')+' · Processing: '+(d.processing_enabled?'ENABLED':'PAUSED')+' · Last heartbeat: '+(d.seconds_since_heartbeat==null?'none':Math.round(d.seconds_since_heartbeat)+'s ago');$('workerStart').disabled=!token||!d.worker_online||d.processing_enabled;$('workerStop').disabled=!token||!d.processing_enabled}catch(e){state.textContent='Status unavailable: '+e.message}}
+$('workerConnect').onclick=async()=>{token=$('workerToken').value.trim();if(!token){state.textContent='Enter the bridge token.';return}try{await request('/bridge/control');state.textContent='Connected to CineForge worker controls.';$('workerStart').disabled=false;await refresh()}catch(e){state.textContent='Connection failed: '+e.message;token=''}};
+$('workerStart').onclick=async()=>{try{await request('/bridge/control','POST',{enabled:true});await refresh()}catch(e){state.textContent='Could not start processing: '+e.message}};
+$('workerStop').onclick=async()=>{try{await request('/bridge/control','POST',{enabled:false});await refresh()}catch(e){state.textContent='Could not pause processing: '+e.message}};
+setInterval(()=>{if(token)refresh()},5000);
+})();
