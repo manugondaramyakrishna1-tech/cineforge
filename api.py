@@ -61,6 +61,7 @@ def stamp():
 
 def public_job(j):
     d={k:v for k,v in j.items() if k!="video_path"}
+    d["provider"]=j.get("provider") or j.get("settings",{}).get("provider") or "unknown"
     d["generation_mode"]=j.get("settings",{}).get("generation_mode","pending")
     d["fallback_reason"]=j.get("settings",{}).get("fallback_reason")
     if j.get("status")=="completed": d["download_url"]=f"/jobs/{j['job_id']}/video"
@@ -223,7 +224,7 @@ def diagnostics():
 
 def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     j=jobs[job_id]
-    provider=j.get("provider","ltx_zerogpu")
+    provider=j.get("provider") or os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
     def report(progress, stage):
         j.update(progress=progress,stage=stage,updated_at=stamp()); save_job(j)
     try:
@@ -277,7 +278,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
         save_job(j)
     except Exception as exc:
         logger.exception("Video job failed; job_id=%s provider=%s", job_id, provider)
-        j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed",error=str(exc)[:1200]); save_job(j)
+        j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed · "+provider,error=f"{provider}: {str(exc)}"[:1200]); save_job(j)
 @app.post("/prompt/analyze")
 def prompt_analysis(req: PromptAnalysisRequest):
     try:
