@@ -63,7 +63,7 @@ def public_job(j):
 class JobRequest(BaseModel):
     prompt:str=Field(min_length=1,max_length=4000)
     duration:int=Field(default=10,ge=3,le=15)
-    aspect_ratio:str=Field(default="9:16",pattern="^(9:16|16:9)$")
+    aspect_ratio:str=Field(default="9:16",pattern="^(9:16|16:9|1:1)$")
     resolution:str=Field(default="720p",pattern="^(360p|720p|1080p|4k)$")
     settings:dict={}
 
