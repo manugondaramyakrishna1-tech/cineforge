@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
-from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
+from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, analyze_prompt, status as agent_status
 from inference_engine import inference_engine_status
 from gemini_omni import generate_video, configuration_status
 from ltx_zerogpu import generate_ltx_video
@@ -64,6 +64,14 @@ def public_job(j):
     d["fallback_reason"]=j.get("settings",{}).get("fallback_reason")
     if j.get("status")=="completed": d["download_url"]=f"/jobs/{j['job_id']}/video"
     return d
+
+class PromptAnalysisRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=4000)
+    style: str = "cinematic"
+    duration: int = Field(default=8, ge=3, le=15)
+    aspect_ratio: str = Field(default="9:16", pattern="^(9:16|16:9|1:1)$")
+    narration_language: str = "en"
+
 
 class JobRequest(BaseModel):
     prompt:str=Field(min_length=1,max_length=4000)
@@ -239,6 +247,20 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     except Exception as exc:
         logger.exception("Video job failed; job_id=%s provider=%s", job_id, provider)
         j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed",error=str(exc)[:1200]); save_job(j)
+@app.post("/prompt/analyze")
+def prompt_analysis(req: PromptAnalysisRequest):
+    try:
+        return analyze_prompt(
+            raw_prompt=req.prompt,
+            style=req.style,
+            duration=req.duration,
+            aspect_ratio=req.aspect_ratio,
+            narration_language=req.narration_language
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
 @app.post("/jobs",status_code=202)
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
