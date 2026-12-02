@@ -114,7 +114,8 @@ def _scene_frame(kind, prompt, w, h, t, shot):
     d=ImageDraw.Draw(im)
     title=(prompt.strip().split(".")[0] or "CineForge scene").strip()
     title=re.sub(r"\\s+"," ",title)[:72]
-    font=_font(max(14,w//28))
+    font_size=max(14,w//28)
+    font=_font(font_size)
     # Keep a compact title panel clear of the main visual.
     panel_y=int(h*.78)
     d.rounded_rectangle((int(w*.06),panel_y,int(w*.94),int(h*.94)),radius=14,fill=(5,10,20))
@@ -128,7 +129,7 @@ def _scene_frame(kind, prompt, w, h, t, shot):
     y=panel_y+10
     for line in lines[:2]:
         d.text((int(w*.09),y),line,font=font,fill=(255,255,255))
-        y+=font.size+4
+        y+=font_size+4
     d.text((int(w*.09),int(h*.91)),"CINEFORGE  •  SCENE-BASED VIDEO",font=_font(max(9,w//75)),fill=(180,205,230))
     return im
 
