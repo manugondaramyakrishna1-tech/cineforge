@@ -9,3 +9,4 @@ safetensors
 imageio
 imageio-ffmpeg
 requests>=2.31.0
+google-auth>=2.30.0
