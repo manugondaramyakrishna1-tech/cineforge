@@ -58,6 +58,8 @@ def stamp():
 
 def public_job(j):
     d={k:v for k,v in j.items() if k!="video_path"}
+    d["generation_mode"]=j.get("settings",{}).get("generation_mode","pending")
+    d["fallback_reason"]=j.get("settings",{}).get("fallback_reason")
     if j.get("status")=="completed": d["download_url"]=f"/jobs/{j['job_id']}/video"
     return d
 
@@ -211,8 +213,6 @@ def create_job(req:JobRequest):
     if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
     cfg=configuration_status()
-    if provider == "google_gemini" and not cfg["configured"]:
-        raise HTTPException(503,cfg["hint"])
     duration=min(float(req.duration),8.0) if provider == "ltx_zerogpu" else int(req.duration)
     now=stamp(); jid=str(uuid.uuid4())
     provider_label={"ltx_zerogpu":"Lightricks LTX Video ZeroGPU with automatic scene fallback","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
