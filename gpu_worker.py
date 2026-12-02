@@ -1,5 +1,5 @@
 """CineForge GPU worker. Run this process on a CUDA-capable GPU host."""
-import os, time, tempfile, pathlib, requests, torch
+import os, time, tempfile, pathlib, threading, requests, torch
 from diffusers import CogVideoXPipeline
 from diffusers.utils import export_to_video
 
@@ -13,9 +13,16 @@ pipe=CogVideoXPipeline.from_pretrained(MODEL,torch_dtype=torch.float16).to('cuda
 pipe.enable_attention_slicing()
 print('CineForge GPU worker ready',flush=True)
 
+def heartbeat_loop():
+    while True:
+        try: requests.post(API+'/bridge/heartbeat',headers=HEADERS,timeout=20).raise_for_status()
+        except Exception as exc: print('Heartbeat error:',repr(exc),flush=True)
+        time.sleep(20)
+
+threading.Thread(target=heartbeat_loop,daemon=True).start()
+
 while True:
     try:
-        requests.post(API+'/bridge/heartbeat',headers=HEADERS,timeout=20).raise_for_status()
         response=requests.post(API+'/bridge/claim',headers=HEADERS,timeout=30)
         response.raise_for_status(); job=response.json().get('job')
         if not job:
