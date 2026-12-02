@@ -255,6 +255,9 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
                 primary_error=str(exc)[:800]
         elif provider != "scene_fallback":
             raise RuntimeError("Unknown CineForge video provider.")
+        # Do not disguise a failed AI text-to-video request as narrated scene output.
+        if video_bytes is None and provider in ("wan22_zerogpu", "ltx_zerogpu"):
+            raise RuntimeError(primary_error or "The selected AI video provider did not return an MP4. No scene-renderer substitution was made.")
         if video_bytes is None and j.get("settings",{}).get("realistic_humans"):
             raise RuntimeError(primary_error or "Photorealistic human video requires a working AI video provider. The local scene renderer cannot create real human footage.")
         if video_bytes is None:
