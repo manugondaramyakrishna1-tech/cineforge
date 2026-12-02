@@ -16,6 +16,7 @@ jobs={}
 submitted=[]
 lock=threading.RLock()
 bridge_last_seen=None
+processing_enabled=False
 
 def backend_status():
     from model_pipeline import backend_status as fn
@@ -77,7 +78,7 @@ def home():
     page = Path(__file__).resolve().parent / "mobile.html"
     if not page.is_file():
         raise HTTPException(500, "CineForge UI file mobile.html is missing")
-    return HTMLResponse(page.read_text(encoding="utf-8"))
+    return HTMLResponse(page.read_text(encoding="utf-8").replace("</body>", '<script src="/worker_panel.js"></script></body>'))
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"CineForge Video API"}
@@ -124,11 +125,27 @@ def heartbeat(authorization:str|None=Header(default=None)):
 @app.get("/bridge/status")
 def bridge_status():
     online=bridge_last_seen is not None and time.time()-bridge_last_seen<90
-    return {"enabled":bridge_enabled(),"worker_online":online,"last_seen":bridge_last_seen,"seconds_since_heartbeat":time.time()-bridge_last_seen if online else None}
+    return {"enabled":bridge_enabled(),"worker_online":online,"processing_enabled":processing_enabled,"last_seen":bridge_last_seen,"seconds_since_heartbeat":time.time()-bridge_last_seen if online else None}
+
+class WorkerControlRequest(BaseModel):
+    enabled:bool
+
+@app.get("/bridge/control")
+def get_worker_control(authorization:str|None=Header(default=None)):
+    bridge_auth(authorization)
+    return {"processing_enabled":processing_enabled,"worker_online":bridge_last_seen is not None and time.time()-bridge_last_seen<90}
+
+@app.post("/bridge/control")
+def set_worker_control(req:WorkerControlRequest,authorization:str|None=Header(default=None)):
+    global processing_enabled
+    bridge_auth(authorization)
+    processing_enabled=req.enabled
+    return {"ok":True,"processing_enabled":processing_enabled}
 
 @app.post("/bridge/claim")
 def claim(authorization:str|None=Header(default=None)):
     bridge_auth(authorization)
+    if not processing_enabled: return {"job":None,"processing_enabled":False}
     with lock:
         for jid in list(submitted):
             j=jobs.get(jid)
