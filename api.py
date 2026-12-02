@@ -152,6 +152,8 @@ def diagnostics():
         "configuration_complete":configured,
         "generation_ready":generation_verified,
         "generation_verified":generation_verified,
+        "scene_fallback_available":True,
+        "scene_fallback":"Python + Pillow + FFmpeg CPU renderer; stylized motion graphics, not photorealistic AI footage",
         "cuda_available":False,
         "runtime_mode":"managed_cloud_inference",
         "bridge_is_optional":True,
@@ -212,7 +214,6 @@ def create_job(req:JobRequest):
     provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","ltx_zerogpu").strip().lower()
     if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
-    cfg=configuration_status()
     duration=min(float(req.duration),8.0) if provider == "ltx_zerogpu" else int(req.duration)
     now=stamp(); jid=str(uuid.uuid4())
     provider_label={"ltx_zerogpu":"Lightricks LTX Video ZeroGPU with automatic scene fallback","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
