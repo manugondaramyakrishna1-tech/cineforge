@@ -9,6 +9,7 @@ from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enha
 from inference_engine import inference_engine_status
 from gemini_omni import generate_video, configuration_status
 from ltx_zerogpu import generate_ltx_video
+from scene_video import generate_scene_video
 
 MODEL_ID = "Lightricks/LTX-2.3 (22B Distilled)"
 ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
@@ -118,6 +119,8 @@ def diagnostics():
             "configuration_complete":True,
             "generation_ready":generation_verified,
             "generation_verified":generation_verified,
+            "scene_fallback_available":True,
+            "scene_fallback":"Python + Pillow + FFmpeg CPU renderer; stylized motion graphics, not photorealistic AI footage",
             "cuda_available":False,
             "runtime_mode":"shared_public_zero_gpu",
             "bridge_is_optional":True,
@@ -162,41 +165,61 @@ def diagnostics():
 def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     j=jobs[job_id]
     provider=j.get("provider","ltx_zerogpu")
+    def report(progress, stage):
+        j.update(progress=progress,stage=stage,updated_at=stamp()); save_job(j)
     try:
-        stage="Submitting to public LTX ZeroGPU queue" if provider=="ltx_zerogpu" else "Submitting to Gemini Omni"
-        j.update(status="running",progress=5,updated_at=stamp(),stage=stage); save_job(j)
-        def report(progress, stage):
-            j.update(progress=progress,stage=stage,updated_at=stamp()); save_job(j)
+        video_bytes=None
+        primary_error=None
         if provider == "ltx_zerogpu":
-            video_bytes=generate_ltx_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,progress_callback=report)
+            try:
+                j.update(status="running",progress=5,updated_at=stamp(),stage="Trying LTX-2.3 AI video generation"); save_job(j)
+                video_bytes=generate_ltx_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,progress_callback=report)
+                j["settings"]["generation_mode"]="ai_video"
+            except Exception as exc:
+                primary_error=str(exc)[:800]
         elif provider == "google_gemini":
-            video_bytes=generate_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
-        else:
+            try:
+                j.update(status="running",progress=5,updated_at=stamp(),stage="Trying Google Gemini video generation"); save_job(j)
+                video_bytes=generate_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
+                j["settings"]["generation_mode"]="ai_video"
+            except Exception as exc:
+                primary_error=str(exc)[:800]
+        elif provider != "scene_fallback":
             raise RuntimeError("Unknown CineForge video provider.")
+        if video_bytes is None:
+            if os.getenv("CINEFORGE_SCENE_FALLBACK","true").strip().lower() not in ("1","true","yes","on"):
+                raise RuntimeError(primary_error or "AI video provider is unavailable and scene fallback is disabled.")
+            report(12,"AI video unavailable; switching to built-in Python scene renderer")
+            path=OUTPUT_DIR/(job_id+".mp4")
+            video_bytes=generate_scene_video(prompt=prompt,output_path=str(path),duration=j.get("settings",{}).get("requested_duration",duration),aspect_ratio=aspect_ratio,progress_callback=report)
+            j["settings"]["generation_mode"]="scene_based"
+            j["settings"]["fallback_reason"]=primary_error or "Scene-based mode selected."
         if len(video_bytes)<100 or b"ftyp" not in video_bytes[:64]:
-            raise RuntimeError("Provider returned data that did not pass MP4 validation")
-        OUTPUT_DIR.mkdir(parents=True,exist_ok=True); path=OUTPUT_DIR/f"{job_id}.mp4"; path.write_bytes(video_bytes)
-        j.update(status="completed",progress=100,updated_at=stamp(),stage="Ready",error=None,video_path=str(path)); save_job(j)
+            raise RuntimeError("Video output did not pass MP4 container validation.")
+        OUTPUT_DIR.mkdir(parents=True,exist_ok=True); path=OUTPUT_DIR/(job_id+".mp4")
+        path.write_bytes(video_bytes)
+        mode=j["settings"].get("generation_mode","ai_video")
+        j.update(status="completed",progress=100,updated_at=stamp(),stage="Ready · "+("Scene-based MP4" if mode=="scene_based" else "AI-generated MP4"),error=None,video_path=str(path))
+        save_job(j)
     except Exception as exc:
         j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed",error=str(exc)[:1200]); save_job(j)
-
 @app.post("/jobs",status_code=202)
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
     provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","ltx_zerogpu").strip().lower()
-    if provider not in ("ltx_zerogpu","google_gemini"):
+    if provider not in ("ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
     cfg=configuration_status()
     if provider == "google_gemini" and not cfg["configured"]:
         raise HTTPException(503,cfg["hint"])
     duration=min(float(req.duration),8.0) if provider == "ltx_zerogpu" else int(req.duration)
     now=stamp(); jid=str(uuid.uuid4())
-    provider_label="Lightricks LTX Video ZeroGPU" if provider=="ltx_zerogpu" else "Google Gemini Omni"
-    j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,**req.settings}}
+    provider_label={"ltx_zerogpu":"Lightricks LTX Video ZeroGPU with automatic scene fallback","google_gemini":"Google Gemini Omni with automatic scene fallback","scene_fallback":"CineForge Python scene renderer"}[provider]
+    j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,"generation_mode":"pending",**req.settings}}
     with lock: jobs[jid]=j; save_job(j)
     threading.Thread(target=run_video_job,args=(jid,prompt,duration,req.aspect_ratio,req.resolution),daemon=True).start()
-    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":MODEL_ID if provider=="ltx_zerogpu" else "gemini-omni-1.2-flash","effective_duration_seconds":duration}
+    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else "CineForge Python scene renderer"),"effective_duration_seconds":duration}
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id:str):
