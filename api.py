@@ -215,6 +215,8 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
                 primary_error=str(exc)[:800]
         elif provider != "scene_fallback":
             raise RuntimeError("Unknown CineForge video provider.")
+        if video_bytes is None and j.get("settings",{}).get("realistic_humans"):
+            raise RuntimeError(primary_error or "Photorealistic human video requires a working AI video provider. The local scene renderer cannot create real human footage.")
         if video_bytes is None:
             if os.getenv("CINEFORGE_SCENE_FALLBACK","true").strip().lower() not in ("1","true","yes","on"):
                 raise RuntimeError(primary_error or "AI video provider is unavailable and scene fallback is disabled.")
