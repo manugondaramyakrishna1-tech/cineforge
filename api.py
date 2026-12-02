@@ -7,8 +7,9 @@ from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
 from inference_engine import inference_engine_status
+from gemini_omni import generate_video, configuration_status
 
-MODEL_ID = os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b")
+MODEL_ID = "gemini-omni-1.2-flash"
 ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
 DB_PATH=ROOT/"jobs.sqlite3"
 OUTPUT_DIR=ROOT/"outputs"
@@ -60,10 +61,9 @@ def public_job(j):
 
 class JobRequest(BaseModel):
     prompt:str=Field(min_length=1,max_length=4000)
-    frames:int=Field(default=16,ge=8,le=120)
-    steps:int=Field(default=30,ge=1,le=100)
-    guidance:float=Field(default=6.0,ge=0,le=20)
-    seed:int|None=None
+    duration:int=Field(default=10,ge=3,le=15)
+    aspect_ratio:str=Field(default="9:16",pattern="^(9:16|16:9)$")
+    resolution:str=Field(default="720p",pattern="^(360p|720p|1080p|4k)$")
     settings:dict={}
 
 class FailRequest(BaseModel):
@@ -78,7 +78,7 @@ def home():
     page = Path(__file__).resolve().parent / "mobile.html"
     if not page.is_file():
         raise HTTPException(500, "CineForge UI file mobile.html is missing")
-    return HTMLResponse(page.read_text(encoding="utf-8").replace("</body>", '<script src="/worker_panel.js"></script></body>'))
+    return HTMLResponse(page.read_text(encoding="utf-8"))
 
 @app.get("/worker_panel.js")
 def worker_panel_script():
@@ -91,17 +91,34 @@ def health(): return {"status":"ok","service":"CineForge Video API"}
 
 @app.get("/runtime/diagnostics")
 def diagnostics():
-    b=backend_status(); g=gpu_report()
-    return {"backend":b.get("backend","unavailable"),"endpoint_configured":b.get("endpoint_configured",False),"huggingface_token_configured":b.get("huggingface_token_configured",False),"cuda_available":g.get("cuda_available",False),"device_name":g.get("device_name"),"runtime_mode":b.get("runtime_mode","diagnostic-only"),"model_id":MODEL_ID,"generation_ready":bool(b.get("generation_ready",False)),"generation_verified":False,"checks":{"api":"online","model_runtime":"available" if b.get("generation_ready") else "not available","real_video_generation":"not yet verified"},"bridge_is_optional":True,"bridge_worker_required":False,"hint":b.get("hint") or g.get("runtime_hint")}
+    cfg=configuration_status()
+    return {"backend":"google_vertex_ai_gemini_omni" if cfg["configured"] else "unavailable","provider":"Google Gemini Omni","model_id":MODEL_ID,"endpoint_configured":cfg["configured"],"google_cloud_project_configured":cfg["project_configured"],"google_credentials_configured":cfg["credentials_configured"],"generation_ready":cfg["configured"],"generation_verified":False,"cuda_available":False,"runtime_mode":"managed_cloud_inference","bridge_is_optional":True,"bridge_worker_required":False,"checks":{"api":"online","model_runtime":"configured" if cfg["configured"] else "not configured","real_video_generation":"not yet verified"},"hint":cfg["hint"]}
+
+def run_gemini_job(job_id, prompt, duration, aspect_ratio, resolution):
+    j=jobs[job_id]
+    try:
+        j.update(status="running",progress=5,updated_at=stamp(),stage="Submitting to Gemini Omni"); save_job(j)
+        def report(progress, stage):
+            j.update(progress=progress,stage=stage,updated_at=stamp()); save_job(j)
+        video_bytes=generate_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
+        if len(video_bytes)<100 or b"ftyp" not in video_bytes[:64]:
+            raise RuntimeError("Gemini returned data that did not pass MP4 validation")
+        OUTPUT_DIR.mkdir(parents=True,exist_ok=True); path=OUTPUT_DIR/f"{job_id}.mp4"; path.write_bytes(video_bytes)
+        j.update(status="completed",progress=100,updated_at=stamp(),stage="Ready",error=None,video_path=str(path)); save_job(j)
+    except Exception as exc:
+        j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed",error=str(exc)[:1200]); save_job(j)
 
 @app.post("/jobs",status_code=202)
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
+    cfg=configuration_status()
+    if not cfg["configured"]: raise HTTPException(503,cfg["hint"])
     now=stamp(); jid=str(uuid.uuid4())
-    j={"job_id":jid,"prompt":prompt,"status":"queued","progress":0,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"frames":req.frames,"steps":req.steps,"guidance":req.guidance,"seed":req.seed,**req.settings}}
-    with lock: jobs[jid]=j; submitted.append(jid); save_job(j)
-    return {"job_id":jid,"status":"queued","created_at":now}
+    j={"job_id":jid,"prompt":prompt,"status":"queued","progress":0,"stage":"Queued for Gemini Omni","created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,**req.settings}}
+    with lock: jobs[jid]=j; save_job(j)
+    threading.Thread(target=run_gemini_job,args=(jid,prompt,req.duration,req.aspect_ratio,req.resolution),daemon=True).start()
+    return {"job_id":jid,"status":"queued","created_at":now,"provider":"Google Gemini Omni","model":MODEL_ID}
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id:str):
