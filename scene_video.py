@@ -158,26 +158,38 @@ def _scene_frame(kind, prompt, w, h, t, shot, subtitle="", speaking=False, avata
 
 
 def _make_narration(text, wav_path, voice_language="en"):
-    engine = shutil.which("espeak-ng") or shutil.which("espeak")
-    if not engine:
-        raise RuntimeError("Narration engine is missing. Render must install espeak-ng before video generation.")
+    """Create narration through the free gTTS endpoint; no system APT package is needed."""
+    from gtts import gTTS
     language = str(voice_language or "en").lower().split("-")[0]
-    voices = {
-        "en": "en-us", "hi": "hi", "bn": "bn", "gu": "gu", "kn": "kn",
-        "ml": "ml", "mr": "mr", "pa": "pa", "ta": "ta", "te": "te", "ur": "ur"
-    }
-    voice = voices.get(language, "en-us")
-    spoken = re.sub(r"\s+", " ", (text or "").strip())[:700] or "Welcome to CineForge."
-    result = subprocess.run([engine, "-v", voice, "-s", "165", "-w", str(wav_path), spoken],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
-    if result.returncode != 0 and voice != "en-us":
-        result = subprocess.run([engine, "-v", "en-us", "-s", "165", "-w", str(wav_path), spoken],
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
-    if result.returncode != 0:
-        raise RuntimeError("Text-to-speech failed: " + result.stderr.decode("utf-8", "replace")[-500:])
-    with wave.open(str(wav_path), "rb") as audio:
-        return audio.getnframes() / float(audio.getframerate()), spoken
-
+    supported = {"en", "hi", "bn", "gu", "kn", "ml", "mr", "pa", "ta", "te", "ur"}
+    language = language if language in supported else "en"
+    spoken = re.sub(r"\\s+", " ", (text or "").strip())[:700] or "Welcome to CineForge."
+    mp3_path = Path(wav_path).with_suffix(".tts.mp3")
+    ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    try:
+        gTTS(text=spoken, lang=language, timeout=(10, 45)).save(str(mp3_path))
+        converted = subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-i", str(mp3_path),
+             "-ac", "1", "-ar", "22050", str(wav_path)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60
+        )
+        if converted.returncode != 0:
+            raise RuntimeError(converted.stderr.decode("utf-8", "replace")[-500:])
+        with wave.open(str(wav_path), "rb") as audio:
+            duration = audio.getnframes() / float(audio.getframerate())
+        if duration <= 0:
+            raise RuntimeError("The narration service returned an empty audio file.")
+        return duration, spoken
+    except Exception as exc:
+        raise RuntimeError(
+            "Free online narration failed. Check Render outbound internet access and retry. "
+            + str(exc)[:500]
+        ) from exc
+    finally:
+        try:
+            mp3_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 def _subtitle_chunks(text, duration):
     words = text.split()
