@@ -1,5 +1,5 @@
 """FastAPI video API with persistent SQLite job history and optional GPU bridge."""
-import uuid, threading, sqlite3, json, time, os, secrets
+import uuid, threading, sqlite3, json, time, os, secrets, logging
 from datetime import datetime, timezone
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
@@ -15,6 +15,8 @@ MODEL_ID = "Lightricks/LTX-2.3 (22B Distilled)"
 ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
 DB_PATH=ROOT/"jobs.sqlite3"
 OUTPUT_DIR=ROOT/"outputs"
+logger = logging.getLogger("cineforge.video")
+
 jobs={}
 submitted=[]
 lock=threading.RLock()
@@ -205,6 +207,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
                 video_bytes=generate_ltx_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,progress_callback=report)
                 j["settings"]["generation_mode"]="ai_video"
             except Exception as exc:
+                logger.exception("LTX-2.3 generation failed; job_id=%s provider=%s", job_id, provider)
                 primary_error=str(exc)[:800]
         elif provider == "google_gemini":
             try:
@@ -212,6 +215,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
                 video_bytes=generate_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
                 j["settings"]["generation_mode"]="ai_video"
             except Exception as exc:
+                logger.exception("Google video generation failed; job_id=%s provider=%s", job_id, provider)
                 primary_error=str(exc)[:800]
         elif provider != "scene_fallback":
             raise RuntimeError("Unknown CineForge video provider.")
@@ -233,6 +237,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
         j.update(status="completed",progress=100,updated_at=stamp(),stage="Ready · "+("Scene-based MP4" if mode=="scene_based" else "AI-generated MP4"),error=None,video_path=str(path))
         save_job(j)
     except Exception as exc:
+        logger.exception("Video job failed; job_id=%s provider=%s", job_id, provider)
         j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed",error=str(exc)[:1200]); save_job(j)
 @app.post("/jobs",status_code=202)
 def create_job(req:JobRequest):
