@@ -8,8 +8,9 @@ from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, status as agent_status
 from inference_engine import inference_engine_status
 from gemini_omni import generate_video, configuration_status
+from ltx_zerogpu import generate_ltx_video
 
-MODEL_ID = "gemini-omni-1.2-flash"
+MODEL_ID = "Lightricks/LTX-Video-0.9.8-13B-Distilled"
 ROOT=Path(os.getenv("CINEFORGE_DATA_DIR","data"))
 DB_PATH=ROOT/"jobs.sqlite3"
 OUTPUT_DIR=ROOT/"outputs"
@@ -92,8 +93,7 @@ def health(): return {"status":"ok","service":"CineForge Video API"}
 @app.get("/runtime/diagnostics")
 def diagnostics():
     cfg=configuration_status()
-    # Configuration is not proof of provider access. Only count a prior job
-    # when its output still exists and passes a basic MP4 container check.
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","ltx_zerogpu").strip().lower()
     verified_jobs=[]
     for job in jobs.values():
         if job.get("status") != "completed":
@@ -109,17 +109,38 @@ def diagnostics():
         except OSError:
             continue
     generation_verified=bool(verified_jobs)
+    if provider == "ltx_zerogpu":
+        return {
+            "backend":"huggingface_spaces_ltx_zerogpu",
+            "provider":"Lightricks LTX Video via public Hugging Face Space",
+            "model_id":MODEL_ID,
+            "endpoint_configured":True,
+            "configuration_complete":True,
+            "generation_ready":generation_verified,
+            "generation_verified":generation_verified,
+            "cuda_available":False,
+            "runtime_mode":"shared_public_zero_gpu",
+            "bridge_is_optional":True,
+            "bridge_worker_required":False,
+            "checks":{
+                "api":"online",
+                "model_runtime":"public_space_endpoint_configured",
+                "real_video_generation":"verified" if generation_verified else "not yet verified"
+            },
+            "quota_note":"Shared public ZeroGPU capacity is limited and availability is not guaranteed. No paid Inference Provider is used.",
+            "hint":"CineForge is configured to submit text-to-video jobs to the public LTX Space. A real completed MP4 is still required to verify generation."
+        }
     configured=bool(cfg.get("configured"))
     if generation_verified:
         hint="A generated MP4 passed CineForge's file validation and is available."
     elif configured:
-        hint="Google Cloud project and credentials are configured, but provider access, billing status, and real video generation are not verified. A successful MP4 job is required."
+        hint="Google Cloud project and credentials are configured, but provider access, billing status, and real video generation are not verified."
     else:
         hint=cfg.get("hint","Google Cloud project or credentials are not configured.")
     return {
         "backend":"google_vertex_ai_gemini_omni_configured" if configured else "unavailable",
         "provider":"Google Gemini Omni",
-        "model_id":MODEL_ID,
+        "model_id":"gemini-omni-1.2-flash",
         "endpoint_configured":configured,
         "google_cloud_project_configured":bool(cfg.get("project_configured")),
         "google_credentials_configured":bool(cfg.get("credentials_configured")),
@@ -138,15 +159,22 @@ def diagnostics():
         "hint":hint
     }
 
-def run_gemini_job(job_id, prompt, duration, aspect_ratio, resolution):
+def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     j=jobs[job_id]
+    provider=j.get("provider","ltx_zerogpu")
     try:
-        j.update(status="running",progress=5,updated_at=stamp(),stage="Submitting to Gemini Omni"); save_job(j)
+        stage="Submitting to public LTX ZeroGPU queue" if provider=="ltx_zerogpu" else "Submitting to Gemini Omni"
+        j.update(status="running",progress=5,updated_at=stamp(),stage=stage); save_job(j)
         def report(progress, stage):
             j.update(progress=progress,stage=stage,updated_at=stamp()); save_job(j)
-        video_bytes=generate_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
+        if provider == "ltx_zerogpu":
+            video_bytes=generate_ltx_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,progress_callback=report)
+        elif provider == "google_gemini":
+            video_bytes=generate_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
+        else:
+            raise RuntimeError("Unknown CineForge video provider.")
         if len(video_bytes)<100 or b"ftyp" not in video_bytes[:64]:
-            raise RuntimeError("Gemini returned data that did not pass MP4 validation")
+            raise RuntimeError("Provider returned data that did not pass MP4 validation")
         OUTPUT_DIR.mkdir(parents=True,exist_ok=True); path=OUTPUT_DIR/f"{job_id}.mp4"; path.write_bytes(video_bytes)
         j.update(status="completed",progress=100,updated_at=stamp(),stage="Ready",error=None,video_path=str(path)); save_job(j)
     except Exception as exc:
@@ -156,13 +184,19 @@ def run_gemini_job(job_id, prompt, duration, aspect_ratio, resolution):
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","ltx_zerogpu").strip().lower()
+    if provider not in ("ltx_zerogpu","google_gemini"):
+        raise HTTPException(503,"Unsupported CineForge video provider.")
     cfg=configuration_status()
-    if not cfg["configured"]: raise HTTPException(503,cfg["hint"])
+    if provider == "google_gemini" and not cfg["configured"]:
+        raise HTTPException(503,cfg["hint"])
+    duration=min(float(req.duration),8.0) if provider == "ltx_zerogpu" else int(req.duration)
     now=stamp(); jid=str(uuid.uuid4())
-    j={"job_id":jid,"prompt":prompt,"status":"queued","progress":0,"stage":"Queued for Gemini Omni","created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,**req.settings}}
+    provider_label="Lightricks LTX Video ZeroGPU" if provider=="ltx_zerogpu" else "Google Gemini Omni"
+    j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,**req.settings}}
     with lock: jobs[jid]=j; save_job(j)
-    threading.Thread(target=run_gemini_job,args=(jid,prompt,req.duration,req.aspect_ratio,req.resolution),daemon=True).start()
-    return {"job_id":jid,"status":"queued","created_at":now,"provider":"Google Gemini Omni","model":MODEL_ID}
+    threading.Thread(target=run_video_job,args=(jid,prompt,duration,req.aspect_ratio,req.resolution),daemon=True).start()
+    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":MODEL_ID if provider=="ltx_zerogpu" else "gemini-omni-1.2-flash","effective_duration_seconds":duration}
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id:str):
