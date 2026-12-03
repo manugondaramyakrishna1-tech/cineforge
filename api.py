@@ -1,9 +1,9 @@
 """FastAPI video API with persistent SQLite job history and optional GPU bridge."""
-import uuid, threading, sqlite3, json, time, os, secrets, logging, re
+import uuid, threading, sqlite3, json, time, os, secrets, logging, re, hashlib
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from fastapi import FastAPI, HTTPException, UploadFile, File, Header
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, UploadFile, File, Header, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from cineforge_agent import plan_prompt, create_storyboard, enhance_prompt, enhance_scene_prompts, analyze_prompt, status as agent_status
 from inference_engine import inference_engine_status
@@ -43,6 +43,9 @@ def init_db():
     ROOT.mkdir(parents=True,exist_ok=True); OUTPUT_DIR.mkdir(parents=True,exist_ok=True)
     with sqlite3.connect(DB_PATH) as db:
         db.execute("""CREATE TABLE IF NOT EXISTS jobs(job_id TEXT PRIMARY KEY,prompt TEXT,status TEXT,progress INTEGER,created_at TEXT,updated_at TEXT,error TEXT,video_path TEXT,settings TEXT)""")
+        db.execute("CREATE TABLE IF NOT EXISTS colab_oauth_states(state TEXT PRIMARY KEY, session_hash TEXT NOT NULL, expires_at REAL NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS colab_credentials(session_hash TEXT PRIMARY KEY, email TEXT NOT NULL, encrypted_credentials TEXT NOT NULL, updated_at TEXT NOT NULL)")
+        db.execute("CREATE TABLE IF NOT EXISTS colab_runtime(session_hash TEXT PRIMARY KEY, operation_name TEXT, runtime_name TEXT, encrypted_runtime TEXT, runtime_spec TEXT, status TEXT NOT NULL, updated_at TEXT NOT NULL)")
         db.commit()
 
 def ensure_columns():
@@ -124,6 +127,235 @@ def worker_panel_script():
 
 @app.get("/health")
 def health(): return {"status":"ok","service":"CineForge Video API"}
+
+
+
+COLAB_SCOPE = "https://www.googleapis.com/auth/colaboratory"
+COLAB_SCOPES = ["openid", "email", "profile", COLAB_SCOPE]
+COLAB_API = "https://colaboratory.googleapis.com"
+
+def _colab_configured():
+    required = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_OAUTH_REDIRECT_URI", "COLAB_TOKEN_ENCRYPTION_KEY")
+    if not all(os.getenv(name) for name in required):
+        return False
+    try:
+        from cryptography.fernet import Fernet
+        Fernet(os.environ["COLAB_TOKEN_ENCRYPTION_KEY"].encode())
+        return True
+    except Exception:
+        return False
+
+def _colab_fernet():
+    from cryptography.fernet import Fernet
+    key = os.getenv("COLAB_TOKEN_ENCRYPTION_KEY", "")
+    if not key:
+        raise HTTPException(503, "Google Colab connection is not configured on the server.")
+    try:
+        return Fernet(key.encode())
+    except Exception:
+        raise HTTPException(503, "Colab token encryption is not configured correctly.")
+
+def _colab_client_config():
+    client_id = os.getenv("GOOGLE_OAUTH_CLIENT_ID", "")
+    client_secret = os.getenv("GOOGLE_OAUTH_CLIENT_SECRET", "")
+    redirect_uri = os.getenv("GOOGLE_OAUTH_REDIRECT_URI", "")
+    if not client_id or not client_secret or not redirect_uri or not _colab_configured():
+        raise HTTPException(503, "Google OAuth setup is incomplete. A project administrator must configure the server environment.")
+    return {"web": {
+        "client_id": client_id,
+        "client_secret": client_secret,
+        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+        "token_uri": "https://oauth2.googleapis.com/token",
+        "redirect_uris": [redirect_uri]
+    }}
+
+def _colab_session_hash(request: Request):
+    sid = request.cookies.get("cf_colab_sid")
+    if not sid or len(sid) < 40:
+        raise HTTPException(401, "Connect your Google account first.")
+    return hashlib.sha256(sid.encode()).hexdigest()
+
+def _save_colab_credentials(session_hash, email, credentials):
+    encrypted = _colab_fernet().encrypt(credentials.to_json().encode()).decode()
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("INSERT OR REPLACE INTO colab_credentials(session_hash,email,encrypted_credentials,updated_at) VALUES(?,?,?,?)",
+                   (session_hash, email, encrypted, stamp()))
+        db.commit()
+
+def _get_colab_credentials(session_hash):
+    from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import Request as GoogleRequest
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("SELECT encrypted_credentials FROM colab_credentials WHERE session_hash=?", (session_hash,)).fetchone()
+    if not row:
+        raise HTTPException(401, "Google account is not connected.")
+    try:
+        raw = _colab_fernet().decrypt(row[0].encode()).decode()
+        credentials = Credentials.from_authorized_user_info(json.loads(raw), scopes=COLAB_SCOPES)
+        if credentials.expired and credentials.refresh_token:
+            credentials.refresh(GoogleRequest())
+            _save_colab_credentials(session_hash, _colab_email(session_hash), credentials)
+        if not credentials.valid:
+            raise HTTPException(401, "Google authorization expired. Connect Google again.")
+        return credentials
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Unable to load encrypted Colab credentials")
+        raise HTTPException(401, "Google authorization could not be restored. Connect Google again.")
+
+def _colab_email(session_hash):
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("SELECT email FROM colab_credentials WHERE session_hash=?", (session_hash,)).fetchone()
+    return row[0] if row else ""
+
+@app.get("/colab/oauth/status")
+def colab_oauth_status(request: Request):
+    sid = request.cookies.get("cf_colab_sid")
+    session_hash = hashlib.sha256(sid.encode()).hexdigest() if sid and len(sid) >= 40 else None
+    email = _colab_email(session_hash) if session_hash else ""
+    return {"oauth_configured": _colab_configured(), "connected": bool(email), "email": email or None}
+
+@app.get("/colab/oauth/start")
+def colab_oauth_start(request: Request):
+    if not _colab_configured():
+        raise HTTPException(503, "Google OAuth is not configured yet. A parent/guardian or project administrator must complete the developer setup.")
+    from google_auth_oauthlib.flow import Flow
+    sid = request.cookies.get("cf_colab_sid") or secrets.token_urlsafe(32)
+    session_hash = hashlib.sha256(sid.encode()).hexdigest()
+    state = secrets.token_urlsafe(32)
+    flow = Flow.from_client_config(_colab_client_config(), scopes=COLAB_SCOPES, state=state)
+    flow.redirect_uri = os.environ["GOOGLE_OAUTH_REDIRECT_URI"]
+    auth_url, _ = flow.authorization_url(access_type="offline", include_granted_scopes="true", prompt="consent")
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("DELETE FROM colab_oauth_states WHERE expires_at < ?", (time.time(),))
+        db.execute("INSERT INTO colab_oauth_states(state,session_hash,expires_at) VALUES(?,?,?)", (state,session_hash,time.time()+600))
+        db.commit()
+    response = RedirectResponse(auth_url, status_code=302)
+    response.set_cookie("cf_colab_sid", sid, max_age=60*60*24*30, httponly=True, secure=True, samesite="lax", path="/")
+    return response
+
+@app.get("/colab/oauth/callback")
+def colab_oauth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    sid = request.cookies.get("cf_colab_sid")
+    if error:
+        return RedirectResponse("/?colab=denied", status_code=303)
+    if not sid or not state or not code:
+        raise HTTPException(400, "Google authorization response is incomplete.")
+    session_hash = hashlib.sha256(sid.encode()).hexdigest()
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("SELECT session_hash FROM colab_oauth_states WHERE state=? AND expires_at>=?", (state,time.time())).fetchone()
+        db.execute("DELETE FROM colab_oauth_states WHERE state=?", (state,))
+        db.commit()
+    if not row or not secrets.compare_digest(row[0], session_hash):
+        raise HTTPException(400, "Google authorization state is invalid or expired. Start again.")
+    from google_auth_oauthlib.flow import Flow
+    flow = Flow.from_client_config(_colab_client_config(), scopes=COLAB_SCOPES, state=state)
+    flow.redirect_uri = os.environ["GOOGLE_OAUTH_REDIRECT_URI"]
+    try:
+        flow.fetch_token(code=code)
+        credentials = flow.credentials
+        granted = set(credentials.granted_scopes or [])
+        if COLAB_SCOPE not in granted:
+            raise HTTPException(403, "Colab permission was not granted. Reconnect and approve the Colab access request.")
+        import requests
+        profile = requests.get("https://openidconnect.googleapis.com/v1/userinfo",
+                               headers={"Authorization": f"Bearer {credentials.token}"}, timeout=20)
+        profile.raise_for_status()
+        email = profile.json().get("email")
+        if not email:
+            raise HTTPException(400, "Google did not return an account email.")
+        _save_colab_credentials(session_hash, email, credentials)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Google Colab OAuth callback failed")
+        raise HTTPException(502, "Google authorization could not be completed. Check the OAuth configuration and try again.")
+    return RedirectResponse("/?colab=connected", status_code=303)
+
+@app.get("/colab/runtime-specs")
+def colab_runtime_specs(request: Request):
+    import requests
+    session_hash = _colab_session_hash(request)
+    credentials = _get_colab_credentials(session_hash)
+    response = requests.get(f"{COLAB_API}/v1beta/runtimespecs",
+                            headers={"Authorization": f"Bearer {credentials.token}"}, timeout=30)
+    if not response.ok:
+        logger.warning("Colab runtime-specs request failed: %s %s", response.status_code, response.text[:500])
+        raise HTTPException(response.status_code, "Colab could not list eligible runtimes for this account.")
+    specs = response.json().get("runtimeSpecs", [])
+    return {"runtime_specs": [{"key": x.get("key", {}), "eligible": bool(x.get("eligible"))}
+                              for x in specs if x.get("key", {}).get("variant") == "VARIANT_GPU"]}
+
+class ColabRuntimeRequest(BaseModel):
+    runtime_spec: dict
+
+@app.post("/colab/runtime")
+def create_colab_runtime(req: ColabRuntimeRequest, request: Request):
+    import requests
+    session_hash = _colab_session_hash(request)
+    credentials = _get_colab_credentials(session_hash)
+    # Re-check eligibility with Google immediately before creating a runtime.
+    specs_response = requests.get(f"{COLAB_API}/v1beta/runtimespecs",
+                                  headers={"Authorization": f"Bearer {credentials.token}"}, timeout=30)
+    if not specs_response.ok:
+        raise HTTPException(specs_response.status_code, "Could not verify Colab GPU eligibility.")
+    allowed = [x.get("key", {}) for x in specs_response.json().get("runtimeSpecs", [])
+               if x.get("eligible") and x.get("key", {}).get("variant") == "VARIANT_GPU"]
+    if req.runtime_spec not in allowed:
+        raise HTTPException(400, "That GPU runtime is not currently eligible for this Google account.")
+    request_id = str(uuid.uuid4())
+    response = requests.post(f"{COLAB_API}/v1beta/runtimes",
+        params={"requestId": request_id},
+        headers={"Authorization": f"Bearer {credentials.token}", "Content-Type": "application/json"},
+        json={"runtimeSpec": req.runtime_spec}, timeout=45)
+    if not response.ok:
+        logger.warning("Colab runtime create failed: %s %s", response.status_code, response.text[:800])
+        raise HTTPException(response.status_code, "Google could not create this GPU runtime. It may be unavailable, quota-limited, or not allowed for this account.")
+    operation = response.json()
+    operation_name = operation.get("name")
+    if not operation_name:
+        raise HTTPException(502, "Colab did not return a runtime creation operation.")
+    with sqlite3.connect(DB_PATH) as db:
+        db.execute("INSERT OR REPLACE INTO colab_runtime(session_hash,operation_name,runtime_name,encrypted_runtime,runtime_spec,status,updated_at) VALUES(?,?,?,?,?,?,?)",
+                   (session_hash,operation_name,None,None,json.dumps(req.runtime_spec),"creating",stamp()))
+        db.commit()
+    return {"status":"creating","message":"Google accepted the GPU runtime request. Waiting for Colab to provision it."}
+
+@app.get("/colab/runtime/status")
+def colab_runtime_status(request: Request):
+    import requests
+    session_hash = _colab_session_hash(request)
+    credentials = _get_colab_credentials(session_hash)
+    with sqlite3.connect(DB_PATH) as db:
+        row = db.execute("SELECT operation_name,runtime_name,encrypted_runtime,runtime_spec,status FROM colab_runtime WHERE session_hash=?", (session_hash,)).fetchone()
+    if not row:
+        return {"status":"not_started"}
+    operation_name,runtime_name,encrypted_runtime,runtime_spec,status = row
+    if status == "creating" and operation_name:
+        operation_url = f"{COLAB_API}/v1/{operation_name}"
+        response = requests.get(operation_url, headers={"Authorization": f"Bearer {credentials.token}"}, timeout=30)
+        if not response.ok:
+            raise HTTPException(response.status_code, "Could not check Colab runtime creation status.")
+        operation = response.json()
+        if operation.get("done"):
+            if operation.get("error"):
+                status = "failed"
+            else:
+                runtime = operation.get("response", {})
+                if runtime.get("name"):
+                    encrypted = _colab_fernet().encrypt(json.dumps(runtime).encode()).decode()
+                    runtime_name = runtime["name"]
+                    encrypted_runtime = encrypted
+                    status = "ready"
+            with sqlite3.connect(DB_PATH) as db:
+                db.execute("UPDATE colab_runtime SET runtime_name=?,encrypted_runtime=?,status=?,updated_at=? WHERE session_hash=?",
+                           (runtime_name,encrypted_runtime,status,stamp(),session_hash))
+                db.commit()
+    spec = json.loads(runtime_spec or "{}")
+    return {"status":status,"runtime":runtime_name,"accelerator":spec.get("accelerator") if status=="ready" else None,
+            "message":"Colab GPU runtime is ready. Video execution handoff is the next integration step." if status=="ready" else None}
+
 
 @app.post("/gpu-studio/prepare")
 def prepare_gpu_script(req: GpuScriptRequest):
