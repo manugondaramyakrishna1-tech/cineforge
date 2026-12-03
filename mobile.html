@@ -152,6 +152,13 @@ main>section.card select,main>section.card input[type=number]{background:#101010
 <div id="modelEvalPredictions"></div>
 <p id="modelEvalWarning" style="font-size:11px;color:#d6bd8c;line-height:1.5;margin-top:12px"></p>
 </div>
+<div style="margin-top:20px;padding-top:16px;border-top:1px solid #39334e">
+<h3 style="font-size:14px;margin:0 0 7px">Human realism checks</h3>
+<p style="font-size:12px;color:#aaa4bb;line-height:1.5">Checks whether human prompts are detected, non-human prompts are excluded, and Telugu cues are recognized. This does not score generated video quality.</p>
+<button id="runHumanRealismEvaluation" type="button">Run human realism checks</button>
+<div id="humanRealismEvalStatus" role="status" style="font-size:12px;color:#c5bdd6;margin-top:10px">Ready to evaluate.</div>
+<div id="humanRealismEvalResults" hidden style="margin-top:10px"></div>
+</div>
 </section><nav class="cf-bottom-nav" aria-label="Main navigation"><button type="button" class="active" data-target="cfPreview"><span>⌂</span>Home</button><button type="button" data-target="prompt"><span>＋</span>Create</button><button type="button" data-target="cfPreview"><span>▣</span>Projects</button><button type="button" data-target="modelLab"><span>◎</span>AI Lab</button></nav></main>
 <script>
 const canvas=document.getElementById('canvas'),ctx=canvas.getContext('2d'),status=document.getElementById('status'),progress=document.getElementById('progress'),preview=document.getElementById('preview'),save=document.getElementById('save'),btn=document.getElementById('generate');
@@ -267,4 +274,34 @@ document.getElementById('assembleClips').onclick=async()=>{const b=document.getE
    }finally{button.disabled=false;button.textContent='Run model evaluation'}
  });
 })();
-</script></body></html>
+<script>
+(()=>{
+ const button=document.getElementById('runHumanRealismEvaluation');
+ if(!button)return;
+ const status=document.getElementById('humanRealismEvalStatus');
+ const results=document.getElementById('humanRealismEvalResults');
+ button.addEventListener('click',async()=>{
+  button.disabled=true;button.textContent='Checking…';status.textContent='Testing human and non-human prompts, including Telugu cues…';results.hidden=true;
+  try{
+   const response=await fetch('/model/evaluate-human-realism',{method:'POST',headers:{'Accept':'application/json'}});
+   const data=await response.json();
+   if(!response.ok)throw new Error(data.detail||'Evaluation request failed');
+   results.replaceChildren();
+   const summary=document.createElement('p');
+   summary.textContent=data.passed+'/'+data.cases_evaluated+' passed · '+Math.round((data.pass_rate||0)*100)+'%';
+   summary.style.fontWeight='800';results.appendChild(summary);
+   (data.results||[]).forEach(item=>{
+    const row=document.createElement('div');row.className='eval-row';
+    const label=document.createElement('span');label.textContent=item.id.replaceAll('_',' ');
+    const value=document.createElement('strong');value.textContent=item.pass?'PASS':'FAIL';value.className=item.pass?'good':'bad';
+    row.append(label,value);results.appendChild(row);
+   });
+   const note=document.createElement('p');note.textContent=data.scope_warning||'Text-only checks; generated video quality was not measured.';
+   note.style.cssText='font-size:11px;color:#d6bd8c;line-height:1.5';results.appendChild(note);
+   results.hidden=false;
+   status.textContent=data.failed===0?'All text checks passed. No video was generated or changed.':'Some checks failed; review the cases above.';
+  }catch(error){status.textContent='Evaluation failed: '+error.message}
+  finally{button.disabled=false;button.textContent='Run human realism checks'}
+ });
+})();
+</script></script></body></html>
