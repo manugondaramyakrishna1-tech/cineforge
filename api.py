@@ -1,6 +1,6 @@
 """FastAPI video API with persistent SQLite job history and optional GPU bridge."""
 import uuid, threading, sqlite3, json, time, os, secrets, logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
 from fastapi.responses import FileResponse, HTMLResponse
@@ -64,6 +64,15 @@ def public_job(j):
     d["provider"]=j.get("provider") or j.get("settings",{}).get("provider") or "unknown"
     d["generation_mode"]=j.get("settings",{}).get("generation_mode","pending")
     d["fallback_reason"]=j.get("settings",{}).get("fallback_reason")
+    retry_at=j.get("settings",{}).get("retry_at")
+    retry_seconds=j.get("settings",{}).get("retry_after_seconds")
+    if retry_at:
+        d["retry_at"]=retry_at
+        try:
+            remaining=(datetime.fromisoformat(retry_at)-datetime.now(timezone.utc)).total_seconds()
+            d["retry_in_seconds"]=max(0,int(remaining))
+        except (TypeError,ValueError):
+            d["retry_in_seconds"]=None
     if j.get("status")=="completed": d["download_url"]=f"/jobs/{j['job_id']}/video"
     return d
 
@@ -222,6 +231,29 @@ def diagnostics():
         "hint":hint
     }
 
+def _ltx_retry_state():
+    """Return the newest persisted LTX ZeroGPU quota cooldown, if still active."""
+    candidates=[]
+    for item in jobs.values():
+        settings=item.get("settings",{})
+        retry_at=settings.get("retry_at") if item.get("provider")=="ltx_zerogpu" else None
+        if retry_at:
+            try:
+                when=datetime.fromisoformat(retry_at)
+                if when.tzinfo is None: when=when.replace(tzinfo=timezone.utc)
+                if when > datetime.now(timezone.utc): candidates.append((when,item.get("job_id")))
+            except (TypeError,ValueError):
+                continue
+    return max(candidates,key=lambda x:x[0]) if candidates else (None,None)
+
+
+def _quota_retry_seconds(error_text):
+    match=re.search(r"try again in\\s*([0-9]+):([0-9]{2}):([0-9]{2})",str(error_text),re.IGNORECASE)
+    if not match: return None
+    hours,minutes,seconds=(int(part) for part in match.groups())
+    return hours*3600+minutes*60+seconds
+
+
 def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     j=jobs[job_id]
     provider=j.get("provider") or os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
@@ -278,7 +310,18 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
         save_job(j)
     except Exception as exc:
         logger.exception("Video job failed; job_id=%s provider=%s", job_id, provider)
-        j.update(status="failed",progress=0,updated_at=stamp(),stage="Failed · "+provider,error=f"{provider}: {str(exc)}"[:1200]); save_job(j)
+        error_text=str(exc)
+        if provider=="ltx_zerogpu":
+            retry_seconds=_quota_retry_seconds(error_text)
+            if retry_seconds:
+                retry_at=(datetime.now(timezone.utc)+timedelta(seconds=retry_seconds)).isoformat()
+                j.setdefault("settings",{}).update({
+                    "retry_at":retry_at,
+                    "retry_after_seconds":retry_seconds,
+                    "quota_blocked":True
+                })
+                j.update(stage="Quota unavailable · waiting for Hugging Face reset")
+        j.update(status="failed",progress=0,updated_at=stamp(),stage=j.get("stage") or ("Failed · "+provider),error=f"{provider}: {error_text}"[:1200]); save_job(j)
 @app.post("/prompt/analyze")
 def prompt_analysis(req: PromptAnalysisRequest):
     try:
@@ -298,6 +341,12 @@ def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
     provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
+    if provider=="ltx_zerogpu":
+        retry_at,blocked_job_id=_ltx_retry_state()
+        if retry_at:
+            seconds=max(0,int((retry_at-datetime.now(timezone.utc)).total_seconds()))
+            hours,rem=divmod(seconds,3600); minutes,secs=divmod(rem,60)
+            raise HTTPException(429,f"LTX-2.5 ZeroGPU quota cooldown is active. Retry in {hours:02d}:{minutes:02d}:{secs:02d} (UTC reset time {retry_at.isoformat()}). CineForge is holding repeat requests to avoid wasting quota.")
     if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
     duration=min(float(req.duration),5.0) if provider == "wan22_zerogpu" else (min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration))
