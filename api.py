@@ -406,6 +406,7 @@ def prompt_analysis(req: PromptAnalysisRequest):
         # Add the local labelled-example model as an advisory classifier.
         # Creator brief remains the source of scene content; retrieval examples
         # are never copied into the user's production plan.
+        model_result = None
         try:
             from cineforge_model import analyze_prompt as classify_prompt
             model_result = classify_prompt(req.prompt)
@@ -425,6 +426,28 @@ def prompt_analysis(req: PromptAnalysisRequest):
                 "note": "Creator brief is available; local example classifier could not run."
             }
 
+        # Only use retrieved label defaults when the match is sufficiently
+        # similar. The user's explicit prompt and UI settings remain primary.
+        label_brief = {}
+        if model_result and not model_result.get("needs_review"):
+            candidate = model_result.get("structured_brief_draft") or {}
+            label_brief = {
+                key: value for key, value in candidate.items()
+                if value not in (None, "", "not specified", "unknown", [], {})
+            }
+        label_guidance = []
+        if label_brief.get("realism"):
+            label_guidance.append("Visual realism: " + str(label_brief["realism"]))
+        if label_brief.get("visual_style"):
+            label_guidance.append("Visual style: " + str(label_brief["visual_style"]))
+        if label_brief.get("camera"):
+            label_guidance.append("Suggested camera: " + str(label_brief["camera"]))
+        if label_brief.get("lighting"):
+            label_guidance.append("Suggested lighting: " + str(label_brief["lighting"]))
+        if label_brief.get("continuity_constraints"):
+            label_guidance.append("Continuity constraints: " + str(label_brief["continuity_constraints"]))
+        label_guidance_text = " ".join(label_guidance)
+
         # Convert the creator brief's own sequence into a production-ready
         # scene outline. Keep scene timing within the requested total duration.
         sequence = result.get("sequence") or []
@@ -443,7 +466,8 @@ def prompt_analysis(req: PromptAnalysisRequest):
                     f"{req.prompt.strip()}. {beat.get('direction', '')} "
                     f"Visual treatment: {result.get('style', req.style)}. "
                     f"Camera: {camera}. Lighting: {next((d['value'] for d in result.get('details', []) if d.get('label') == 'Lighting'), 'consistent natural lighting')}. "
-                    f"Continuity: {result.get('continuity', 'Keep the subject and environment consistent.')}"
+                    f"Continuity: {result.get('continuity', 'Keep the subject and environment consistent.')} "
+                    f"{label_guidance_text}"
                 )
                 scenes.append({
                     "scene_number": index + 1,
@@ -461,7 +485,9 @@ def prompt_analysis(req: PromptAnalysisRequest):
                 "scenes": scenes,
                 "continuity": result.get("continuity"),
                 "audio": result.get("audio_plan"),
-                "source": "CineForge creator brief + local scene planner"
+                "label_guidance": label_brief,
+                "label_guidance_applied": bool(label_guidance),
+                "source": "CineForge creator brief + confidence-gated labelled-data guidance"
             }
         else:
             result["production_plan"] = {
