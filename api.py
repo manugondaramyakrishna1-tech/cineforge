@@ -147,6 +147,8 @@ def diagnostics():
             "generation_ready": bool(runtime.get("cuda_available")),
             "generation_verified": generation_verified,
             "cuda_available": bool(runtime.get("cuda_available")),
+            "gpu_name": runtime.get("gpu_name"),
+            "total_vram_gb": runtime.get("total_vram_gb"),
             "runtime_mode": "self_hosted_cuda",
             "scene_fallback_available": False,
             "bridge_is_optional": True,
@@ -369,11 +371,16 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
                     total = max(1, int(total))
                     percent = 5 + int(85 * max(0, min(int(step), total)) / total)
                     report(percent, f"Local CogVideoX inference · step {step}/{total}")
+                if duration > 6:
+                    raise RuntimeError("CogVideoX-2B supports clips up to approximately 6 seconds in this pipeline. Choose 1–6 seconds.")
+                requested_frames = int(j.get("settings", {}).get("num_frames", 8 * duration + 1))
+                if requested_frames < 9 or (requested_frames - 1) % 8 != 0:
+                    raise RuntimeError("CogVideoX frame count must be 8N+1 (for example 25 or 49).")
                 generated_path = generate_local_cogvideox_video(
                     prompt=prompt,
                     output_path=str(local_path),
                     model_id=os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b"),
-                    num_frames=int(j.get("settings", {}).get("num_frames", 25)),
+                    num_frames=requested_frames,
                     steps=int(j.get("settings", {}).get("inference_steps", 25)),
                     guidance=float(j.get("settings", {}).get("guidance_scale", 6.0)),
                     seed=int(j.get("settings", {}).get("seed", 42)),
