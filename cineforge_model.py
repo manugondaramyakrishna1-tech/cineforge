@@ -125,6 +125,42 @@ def _explicit_overrides(prompt: str, labels: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+HUMAN_CUES = ("person", "people", "human", "man", "woman", "presenter", "host", "teacher", "doctor", "chef", "farmer", "student", "child", "adult", "actor", "character", "face", "portrait", "talking", "speaking", "walking", "running", "dancing", "interview")
+
+
+def build_human_realism_guidance(prompt: str) -> dict[str, Any]:
+    """Build prompt-grounded live-action human constraints; this does not generate video."""
+    lower = prompt.lower()
+    detected = any(re.search(r"\b" + re.escape(cue) + r"\b", lower) for cue in HUMAN_CUES)
+    if not detected:
+        return {"human_subject_detected": False, "profile": "not_applicable", "prompt_guidance": ""}
+    guidance = (
+        "HUMAN PHOTOREALISM: depict the requested person as a real live-action human, "
+        "not an illustration, 3D character, game asset or wax figure. Preserve the same "
+        "recognizable facial identity, age appearance, hairstyle, skin tone, body proportions "
+        "and clothing across all frames and scenes. Use anatomically plausible hands, fingers, "
+        "limbs, joints and posture. Render natural skin texture, realistic eyes and facial "
+        "proportions without exaggeration or plastic smoothing. Keep expressions subtle and "
+        "consistent with the described action. Body movement must show natural weight, balance, "
+        "timing and contact with objects. Clothing and hair should respond plausibly to movement "
+        "and gravity. Match the person's perspective, shadows, reflections, ambient light and "
+        "depth of field to the environment. Use live-action cinematography, realistic lens "
+        "behavior, natural motion blur and stable exposure. Avoid face or identity drift, "
+        "warped features, extra or missing fingers or limbs, floating or sliding motion, flicker, "
+        "and unrequested people or events. Do not change the user's requested action or setting."
+    )
+    return {
+        "human_subject_detected": True,
+        "profile": "live_action_photoreal_human",
+        "identity_consistency": "same recognizable person across all frames and scenes",
+        "anatomy": "plausible proportions, hands, fingers, joints and posture",
+        "skin_and_face": "natural skin texture and realistic facial proportions",
+        "motion": "natural weight, balance, gestures and object interaction",
+        "environment_integration": "matched perspective, lighting, shadows and reflections",
+        "prompt_guidance": guidance
+    }
+
+
 def analyze_prompt(prompt: str, dataset_path: Path = DEFAULT_DATASET,
                    top_k: int = 3) -> dict[str, Any]:
     examples = load_examples(dataset_path)
@@ -132,8 +168,9 @@ def analyze_prompt(prompt: str, dataset_path: Path = DEFAULT_DATASET,
     best = matches[0]
     confidence = best["score"]
     labels = _explicit_overrides(prompt, best["labels"])
+    human_realism = build_human_realism_guidance(prompt)
     return {
-        "engine": "cineforge_local_retrieval_v1",
+        "engine": "cineforge_local_retrieval_v2_human_realism",
         "model_type": "small_data_example_retrieval_baseline",
         "is_neural_model": False,
         "prompt": prompt.strip(),
@@ -141,6 +178,7 @@ def analyze_prompt(prompt: str, dataset_path: Path = DEFAULT_DATASET,
         "similarity_score": confidence,
         "confidence_band": "low" if confidence < 0.18 else ("medium" if confidence < 0.38 else "higher"),
         "needs_review": confidence < 0.18,
+        "human_realism": human_realism,
         "structured_brief_draft": {
             key: labels.get(key) for key in (
                 "subject", "action", "setting", "mood", "visual_style", "realism",
