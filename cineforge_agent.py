@@ -134,9 +134,11 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         return fallback
 
     setting = extract_after(
-        ["inside", "outside", "at", "near", "within", "around", "on", "in"],
+        ["inside", "outside", "near", "within", "around", "on", "in", "at"],
         "No exact location is named; keep the background faithful to the prompt."
     )
+    if setting.lower() in {"sunrise", "morning", "noon", "afternoon", "sunset", "dusk", "night", "midnight"}:
+        setting = "No exact location is named; keep the background faithful to the prompt."
     time_of_day = next((x for x in ("sunrise", "morning", "noon", "afternoon", "sunset", "dusk", "night", "midnight")
                         if re.search(r"\b" + x + r"\b", lower)), "not specified")
     weather = next((x for x in ("rainy", "raining", "foggy", "misty", "snowy", "windy", "sunny", "cloudy", "stormy")
