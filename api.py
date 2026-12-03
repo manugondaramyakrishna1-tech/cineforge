@@ -82,7 +82,7 @@ def public_job(j):
 class PromptAnalysisRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=4000)
     style: str = "cinematic"
-    duration: int = Field(default=5, ge=1, le=5)
+    duration: int = Field(default=5, ge=1, le=6)
     aspect_ratio: str = Field(default="9:16", pattern="^(9:16|16:9|1:1)$")
     narration_language: str = "en"
 
