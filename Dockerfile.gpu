@@ -1,0 +1,28 @@
+# One-process CineForge API + local CogVideoX inference.
+# Build/run this image on a Linux host with an NVIDIA GPU and NVIDIA Container Toolkit.
+FROM pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    CINEFORGE_RUNTIME=self_hosted \
+    CINEFORGE_VIDEO_PROVIDER=local_cogvideox \
+    CINEFORGE_MODEL_ID=THUDM/CogVideoX-2b \
+    HF_HOME=/models/huggingface \
+    CINEFORGE_DATA_DIR=/app/data
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements-api.txt requirements-api.txt
+COPY requirements-video-gpu.txt requirements-video-gpu.txt
+RUN python -m pip install --no-cache-dir -r requirements-api.txt \
+    && python -m pip install --no-cache-dir -r requirements-video-gpu.txt
+
+COPY . .
+
+RUN mkdir -p /app/data/outputs /models/huggingface
+EXPOSE 8000
+
+CMD ["uvicorn", "api:app", "--host", "0.0.0.0", "--port", "8000"]
