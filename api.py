@@ -11,6 +11,7 @@ from gemini_omni import generate_video, configuration_status
 from ltx_zerogpu import generate_ltx_video
 from wan22_zerogpu import generate_wan22_video
 from zhipu_video import generate_zhipu_video, configuration_status as zhipu_configuration_status
+from agnes_video import generate_agnes_video, configuration_status as agnes_configuration_status
 from scene_video import generate_scene_video
 
 MODEL_ID = "Lightricks/LTX-2.5 (22B Distilled)"
@@ -178,6 +179,27 @@ def diagnostics():
             "quota_note":"Shared public ZeroGPU capacity is limited. The Space is a personal non-commercial demo; output rights for its Remix weights are unresolved.",
             "hint":"CineForge submits text-to-video prompts to the Wan 2.2 public Space. A completed MP4 is required to verify generation."
         }
+    if provider == "agnes_video_25_flash":
+        acfg=agnes_configuration_status()
+        configured=bool(acfg.get("configured"))
+        return {
+            "backend":"agnes_ai_async_video_api" if configured else "agnes_ai_not_configured",
+            "provider":"Agnes Video 2.5 Flash",
+            "model_id":acfg.get("model","agnes-video-2.5-flash"),
+            "endpoint_configured":configured,
+            "configuration_complete":configured,
+            "generation_ready":generation_verified,
+            "generation_verified":generation_verified,
+            "scene_fallback_available":True,
+            "scene_fallback":"Python + Pillow + FFmpeg CPU renderer; stylized motion graphics, not photorealistic AI footage",
+            "cuda_available":False,
+            "runtime_mode":"managed_async_video_inference",
+            "bridge_is_optional":True,
+            "bridge_worker_required":False,
+            "checks":{"api":"online","provider_credentials":"configured" if configured else "missing AGNES_API_KEY","real_video_generation":"verified" if generation_verified else "not yet verified"},
+            "quota_note":"Agnes Video 2.5 Flash is listed under a limited-time free promotion at 720P. Queue congestion and account rate limits may apply; promotion terms can change.",
+            "hint":"Configure AGNES_API_KEY as a private server environment variable. Agnes supports 4–12 second 720P clips. A real MP4 must complete and pass validation before generation is marked verified."
+        }
     if provider == "zhipu_cogvideox_flash":
         zcfg=zhipu_configuration_status()
         configured=bool(zcfg.get("configured"))
@@ -312,6 +334,14 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
             except Exception as exc:
                 logger.exception("Google video generation failed; job_id=%s provider=%s", job_id, provider)
                 primary_error=str(exc)[:800]
+        elif provider == "agnes_video_25_flash":
+            try:
+                j.update(status="running",progress=5,updated_at=stamp(),stage="Submitting Agnes Video 2.5 Flash task"); save_job(j)
+                video_bytes=generate_agnes_video(prompt=prompt,duration=duration,aspect_ratio=aspect_ratio,resolution=resolution,progress_callback=report)
+                j["settings"]["generation_mode"]="ai_video"
+            except Exception as exc:
+                logger.exception("Agnes Video 2.5 Flash generation failed; job_id=%s provider=%s", job_id, provider)
+                primary_error=str(exc)[:800]
         elif provider == "zhipu_cogvideox_flash":
             try:
                 j.update(status="running",progress=5,updated_at=stamp(),stage="Submitting Zhipu CogVideoX-Flash video task"); save_job(j)
@@ -329,7 +359,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
         elif provider != "scene_fallback":
             raise RuntimeError("Unknown CineForge video provider.")
         # Do not disguise a failed AI text-to-video request as narrated scene output.
-        if video_bytes is None and provider in ("wan22_zerogpu", "ltx_zerogpu", "zhipu_cogvideox_flash"):
+        if video_bytes is None and provider in ("wan22_zerogpu", "ltx_zerogpu", "zhipu_cogvideox_flash", "agnes_video_25_flash"):
             raise RuntimeError(primary_error or "The selected AI video provider did not return an MP4. No scene-renderer substitution was made.")
         if video_bytes is None and j.get("settings",{}).get("realistic_humans"):
             raise RuntimeError(primary_error or "Photorealistic human video requires a working AI video provider. The local scene renderer cannot create real human footage.")
@@ -387,15 +417,20 @@ def create_job(req:JobRequest):
             seconds=max(0,int((retry_at-datetime.now(timezone.utc)).total_seconds()))
             hours,rem=divmod(seconds,3600); minutes,secs=divmod(rem,60)
             raise HTTPException(429,f"LTX-2.5 ZeroGPU quota cooldown is active. Retry in {hours:02d}:{minutes:02d}:{secs:02d} (UTC reset time {retry_at.isoformat()}). CineForge is holding repeat requests to avoid wasting quota.")
-    if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","zhipu_cogvideox_flash","scene_fallback"):
+    if provider == "agnes_video_25_flash":
+        if req.duration < 4 or req.duration > 12:
+            raise HTTPException(400,"Agnes Video 2.5 Flash supports durations from 4 to 12 seconds.")
+        if req.resolution != "720p":
+            raise HTTPException(400,"Agnes Video 2.5 Flash currently supports 720p only.")
+    if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","zhipu_cogvideox_flash","agnes_video_25_flash","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
-    duration=min(float(req.duration),5.0) if provider in ("wan22_zerogpu","zhipu_cogvideox_flash") else (min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration))
+    duration=int(req.duration) if provider == "agnes_video_25_flash" else (min(float(req.duration),5.0) if provider in ("wan22_zerogpu","zhipu_cogvideox_flash") else (min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration)))
     now=stamp(); jid=str(uuid.uuid4())
-    provider_label={"wan22_zerogpu":"Wan 2.2 Remix · Hugging Face ZeroGPU (1–5 sec)","ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","zhipu_cogvideox_flash":"Zhipu CogVideoX-Flash · free-listed asynchronous video API","scene_fallback":"CineForge Python scene renderer"}[provider]
+    provider_label={"wan22_zerogpu":"Wan 2.2 Remix · Hugging Face ZeroGPU (1–5 sec)","ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","zhipu_cogvideox_flash":"Zhipu CogVideoX-Flash · free-listed asynchronous video API","agnes_video_25_flash":"Agnes Video 2.5 Flash · 720P limited-time free promotion","scene_fallback":"CineForge Python scene renderer"}[provider]
     j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,"generation_mode":"pending",**req.settings}}
     with lock: jobs[jid]=j; save_job(j)
     threading.Thread(target=run_video_job,args=(jid,prompt,duration,req.aspect_ratio,req.resolution),daemon=True).start()
-    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":"FX-FeiHou/wan2.2-Remix" if provider=="wan22_zerogpu" else (MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else ("cogvideox-flash" if provider=="zhipu_cogvideox_flash" else "CineForge Python scene renderer"))),"effective_duration_seconds":duration}
+    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":"FX-FeiHou/wan2.2-Remix" if provider=="wan22_zerogpu" else (MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else ("cogvideox-flash" if provider=="zhipu_cogvideox_flash" else ("agnes-video-2.5-flash" if provider=="agnes_video_25_flash" else "CineForge Python scene renderer")))),"effective_duration_seconds":duration}
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id:str):
