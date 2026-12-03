@@ -395,13 +395,84 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
 @app.post("/prompt/analyze")
 def prompt_analysis(req: PromptAnalysisRequest):
     try:
-        return analyze_prompt(
+        result = analyze_prompt(
             raw_prompt=req.prompt,
             style=req.style,
             duration=req.duration,
             aspect_ratio=req.aspect_ratio,
             narration_language=req.narration_language
         )
+
+        # Add the local labelled-example model as an advisory classifier.
+        # Creator brief remains the source of scene content; retrieval examples
+        # are never copied into the user's production plan.
+        try:
+            from cineforge_model import analyze_prompt as classify_prompt
+            model_result = classify_prompt(req.prompt)
+            result["model_analysis"] = {
+                "engine": model_result["engine"],
+                "predicted_category": model_result["predicted_category"],
+                "similarity_score": model_result["similarity_score"],
+                "confidence_band": model_result["confidence_band"],
+                "needs_review": model_result["needs_review"],
+                "is_neural_model": False
+            }
+        except Exception as model_exc:
+            logger.warning("Local prompt classifier unavailable: %s", model_exc)
+            result["model_analysis"] = {
+                "engine": "unavailable",
+                "needs_review": True,
+                "note": "Creator brief is available; local example classifier could not run."
+            }
+
+        # Convert the creator brief's own sequence into a production-ready
+        # scene outline. Keep scene timing within the requested total duration.
+        sequence = result.get("sequence") or []
+        total_seconds = int(result.get("duration_seconds") or req.duration)
+        if sequence:
+            base = total_seconds // len(sequence)
+            remainder = total_seconds % len(sequence)
+            scenes = []
+            for index, beat in enumerate(sequence):
+                camera = (
+                    "wide establishing shot with a gentle push-in" if index == 0
+                    else "medium tracking shot with stable framing" if index < len(sequence) - 1
+                    else "clean closing composition with a gradual pull-back"
+                )
+                scene_prompt = (
+                    f"{req.prompt.strip()}. {beat.get('direction', '')} "
+                    f"Visual treatment: {result.get('style', req.style)}. "
+                    f"Camera: {camera}. Lighting: {next((d['value'] for d in result.get('details', []) if d.get('label') == 'Lighting'), 'consistent natural lighting')}. "
+                    f"Continuity: {result.get('continuity', 'Keep the subject and environment consistent.')}"
+                )
+                scenes.append({
+                    "scene_number": index + 1,
+                    "time": beat.get("time", f"Scene {index + 1}"),
+                    "beat": beat.get("beat", "Main action"),
+                    "duration_seconds": base + (1 if index < remainder else 0),
+                    "camera": camera,
+                    "prompt": scene_prompt.strip()
+                })
+            result["production_plan"] = {
+                "title": req.prompt.strip()[:80],
+                "total_seconds": total_seconds,
+                "aspect_ratio": req.aspect_ratio,
+                "scene_count": len(scenes),
+                "scenes": scenes,
+                "continuity": result.get("continuity"),
+                "audio": result.get("audio_plan"),
+                "source": "CineForge creator brief + local scene planner"
+            }
+        else:
+            result["production_plan"] = {
+                "title": req.prompt.strip()[:80],
+                "total_seconds": total_seconds,
+                "aspect_ratio": req.aspect_ratio,
+                "scene_count": 0,
+                "scenes": [],
+                "source": "No scene sequence returned"
+            }
+        return result
     except ValueError as exc:
         raise HTTPException(400, str(exc))
 
