@@ -149,6 +149,38 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
     mood_terms = ("peaceful", "calm", "dramatic", "joyful", "tense", "mysterious", "romantic", "energetic", "inspiring", "emotional", "playful", "serious")
     mood = next((x for x in mood_terms if re.search(r"\b" + x + r"\b", lower)), "not specified")
 
+    # Infer a creator format only from explicit prompt cues; otherwise stay neutral.
+    format_rules = [
+        ("tutorial / how-to", ("how to", "step by step", "tutorial", "tips", "teach me", "demonstrate")),
+        ("recipe / cooking", ("recipe", "cook", "cooking", "ingredients", "kitchen", "bake", "prepare food")),
+        ("product explainer", ("product", "unboxing", "review", "features", "showcase", "demo")),
+        ("travel / destination", ("travel", "tour", "destination", "visit", "landmark", "vacation")),
+        ("educational explainer", ("explain", "educational", "lesson", "science", "history", "facts")),
+        ("promotional video", ("advertisement", "promo", "promote", "brand", "campaign")),
+        ("nature / atmosphere", ("ocean", "forest", "mountain", "waterfall", "sunrise", "sunset", "wildlife")),
+        ("personal story", ("my story", "story about", "journey", "memories", "experience"))
+    ]
+    content_type = next(
+        (label for label, cues in format_rules if any(cue in lower for cue in cues)),
+        "general cinematic video"
+    )
+    pace = (
+        "clear, measured pacing with each step or idea easy to follow"
+        if content_type in ("tutorial / how-to", "recipe / cooking", "educational explainer")
+        else "natural pacing with a clear visual progression"
+    )
+    visual_priority = {
+        "tutorial / how-to": "make the key action and any relevant tools easy to see",
+        "recipe / cooking": "make ingredients, preparation actions and the finished dish visually clear",
+        "product explainer": "keep the product recognisable and show only features named in the prompt",
+        "travel / destination": "establish the place and preserve recognisable environmental details",
+        "educational explainer": "prioritise clear visual examples that support the stated topic",
+        "promotional video": "keep the named subject or product prominent without inventing claims",
+        "nature / atmosphere": "emphasise the environment, natural movement and atmosphere",
+        "personal story": "keep the described person or subject and setting visually consistent",
+        "general cinematic video": "keep the main subject and defining action immediately readable"
+    }.get(content_type, "keep the main subject and defining action immediately readable")
+
     camera_terms = ("close-up", "close up", "wide shot", "aerial", "drone", "tracking shot", "pan", "tilt", "zoom", "handheld", "static camera", "over-the-shoulder", "point of view", "POV")
     camera = next((x for x in camera_terms if x in lower), "not specified; choose a steady shot that keeps the main action clear")
     lighting_terms = ("golden hour", "soft light", "backlit", "low-key lighting", "bright lighting", "natural light", "neon lighting", "studio lighting", "candlelight")
@@ -208,6 +240,9 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         ("Time and atmosphere", f"{time_of_day}; weather: {weather}; mood: {mood}"),
         ("Shot and camera", camera),
         ("Lighting", lighting),
+        ("Creator format", content_type),
+        ("Visual priority", visual_priority),
+        ("Pacing", pace),
         ("Visual treatment", style_text),
         ("Story sequence", "Opening → main action → clear ending" if seconds > 3 else "Short, focused visual sequence"),
         ("Audio direction", audio_plan),
@@ -227,6 +262,9 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         f"The location is {setting}. The requested time is {time_of_day}, "
         f"with {weather} conditions and a {mood} mood where specified.\n\n"
         f"HOW THE VIDEO SHOULD PLAY\n{sequence_text}\n\n"
+        f"CREATOR FORMAT AND PACING\n"
+        f"Format: {content_type}. Pacing: {pace}. Visual priority: {visual_priority}. "
+        f"Do not add steps, product claims, facts or story events that the prompt does not provide.\n\n"
         f"VISUAL AND CAMERA DIRECTION\n"
         f"Use {style_text}. Camera: {camera}. Lighting: {lighting}. "
         f"Keep the subject as the clear focal point, with a readable foreground and background. "
@@ -245,6 +283,9 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         "language": language,
         "speech_requested": has_speech,
         "style": style_text,
+        "content_type": content_type,
+        "pacing": pace,
+        "visual_priority": visual_priority,
         "format": ratio_label,
         "duration_seconds": seconds,
         "details": [{"label": label, "value": value} for label, value in details],
