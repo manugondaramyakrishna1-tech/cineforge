@@ -148,8 +148,9 @@ async function explainPrompt(){
   const format=document.getElementById('format').value==='landscape'?'16:9':document.getElementById('format').value==='square'?'1:1':'9:16';
   const response=await fetch('/prompt/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt:raw,style:document.getElementById('style').value,duration:Number(document.getElementById('duration').value),aspect_ratio:format,narration_language:document.getElementById('voiceLanguage').value})});
   const data=await response.json();if(!response.ok)throw new Error(data.detail||'Prompt analysis failed');
-  out.textContent=data.explanation;
-  facts.innerHTML='<span><b>Subject</b>'+escapePromptText(data.subject)+'</span><span><b>Action</b>'+escapePromptText(data.action)+'</span><span><b>Setting</b>'+escapePromptText(data.setting)+'</span><span><b>Speech</b>'+escapePromptText(data.language)+'</span>';
+  out.textContent=data.explanation;out.style.whiteSpace='pre-line';
+  const detailRows=Array.isArray(data.details)?data.details:[{label:'Subject',value:data.subject},{label:'Action',value:data.action},{label:'Setting',value:data.setting},{label:'Speech',value:data.language}];
+  facts.innerHTML=detailRows.map(item=>'<span><b>'+escapePromptText(item.label)+'</b>'+escapePromptText(item.value)+'</span>').join('');
   facts.hidden=false;state.textContent='PROMPT UNDERSTOOD';return data;
  }catch(error){state.textContent='ANALYSIS UNAVAILABLE';out.textContent='Could not explain this prompt: '+error.message;throw error}
  finally{button.disabled=false}
