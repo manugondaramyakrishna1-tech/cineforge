@@ -25,7 +25,15 @@ def backend_status():
         backend="huggingface_router" if token else ("custom_endpoint" if endpoint else ("local_cuda" if cuda else "unavailable"))
         ready=bool(token or endpoint or cuda)
         hint="Provider access, model compatibility and quotas are not confirmed by token presence." if token else "Configure an endpoint or GPU."
-    return {"backend":backend,"endpoint_configured":bool(endpoint),"huggingface_token_configured":token,"cuda_available":cuda,"generation_ready":ready,"self_hosted":self_hosted_enabled(),"hint":hint}
+    gpu_name=None
+    total_vram_gb=None
+    if cuda:
+        try:
+            gpu_name=torch.cuda.get_device_name(0)
+            total_vram_gb=round(torch.cuda.get_device_properties(0).total_memory/(1024**3),2)
+        except Exception:
+            pass
+    return {"backend":backend,"endpoint_configured":bool(endpoint),"huggingface_token_configured":token,"cuda_available":cuda,"gpu_name":gpu_name,"total_vram_gb":total_vram_gb,"generation_ready":ready,"self_hosted":self_hosted_enabled(),"hint":hint}
 
 def _raise_provider_error(response):
     if response.ok:return
@@ -107,6 +115,10 @@ def load_model(model_id=MODEL_ID):
     pipe.enable_model_cpu_offload()
     try:pipe.vae.enable_tiling()
     except Exception:pass
+    try:pipe.vae.enable_slicing()
+    except Exception:pass
+    try:pipe.set_progress_bar_config(disable=True)
+    except Exception:pass
     _PIPELINE=pipe;_PIPELINE_MODEL=model_id
     return pipe
 
@@ -136,7 +148,19 @@ def generate_video(prompt,output_path="outputs/video.mp4",model_id=MODEL_ID,num_
         pipe=load_model(model_id)
         generator=torch.Generator(device="cuda").manual_seed(seed)
         if progress_callback:progress_callback(0,steps)
-        frames=pipe(prompt=prompt,num_frames=num_frames,num_inference_steps=steps,guidance_scale=guidance,generator=generator).frames[0]
+        def _step_callback(_pipe, step_index, _timestep, callback_kwargs):
+            if progress_callback:
+                progress_callback(min(step_index+1,steps),steps)
+            return callback_kwargs
+        frames=pipe(
+            prompt=prompt,
+            num_frames=num_frames,
+            num_inference_steps=steps,
+            guidance_scale=guidance,
+            generator=generator,
+            callback_on_step_end=_step_callback,
+            callback_on_step_end_tensor_inputs=["latents"],
+        ).frames[0]
         os.makedirs(os.path.dirname(os.path.abspath(output_path)),exist_ok=True)
         export_to_video(frames,output_path,fps=8)
         _verify_video_file(output_path)
