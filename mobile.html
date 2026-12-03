@@ -137,12 +137,6 @@ main>section.card select,main>section.card input[type=number]{background:#101010
 <div style="font-size:10px;letter-spacing:1.5px;color:#c5aaff;font-weight:800">CINEFORGE GPU STUDIO</div>
 <h2 style="margin:7px 0;font-size:21px">Free GPU video test</h2>
 <p style="font-size:12px;color:#aaa4bb;line-height:1.55">Try CineForge CogVideoX-2B on a temporary Google Colab GPU session. Colab opens separately; free GPU access is not guaranteed and sessions can end. This is a manual test, not a permanent app backend.</p>
-<a id="connectGoogleColab" href="/colab/oauth/start" style="display:block;text-align:center;padding:14px;border-radius:999px;background:#252525;color:#fff;border:1px solid #555;font-weight:800;text-decoration:none">Connect Google account</a>
-<div id="colabOAuthStatus" role="status" style="font-size:12px;color:#c5bdd6;margin-top:9px">Google connection not checked.</div>
-<button id="checkColabGpu" type="button" style="background:#292929;color:#eee;border:1px solid #555">Check eligible GPU runtimes</button>
-<select id="colabGpuSpec" disabled style="width:100%;padding:12px;margin-top:9px"><option value="">Connect Google and check eligibility first</option></select>
-<button id="startColabGpu" type="button" disabled>Request Colab GPU runtime</button>
-<div id="colabRuntimeStatus" role="status" style="font-size:12px;color:#c5bdd6;margin-top:9px">No Colab runtime requested.</div>
 <button id="generateGpuScript" type="button">Generate manual GPU job script</button>
 <div id="gpuScriptStatus" role="status" aria-live="polite" style="font-size:12px;color:#c5bdd6;margin-top:10px">GPU script will be prepared privately by CineForge.</div>
 <a id="openColabGpu" href="https://colab.research.google.com/github/manugondaramyakrishna1-tech/cineforge/blob/main/notebooks/cineforge_free_gpu.ipynb" target="_blank" rel="noopener" style="display:block;text-align:center;padding:14px;border-radius:999px;background:#f1f1f1;color:#111;font-weight:800;text-decoration:none">Open GPU runtime ↗</a>
@@ -404,59 +398,6 @@ document.getElementById('assembleClips').onclick=async()=>{const b=document.getE
 })();
 </script>
 
-<script>
-(()=> {
- const connect=document.getElementById('connectGoogleColab');
- const authStatus=document.getElementById('colabOAuthStatus');
- const check=document.getElementById('checkColabGpu');
- const select=document.getElementById('colabGpuSpec');
- const start=document.getElementById('startColabGpu');
- const runtimeStatus=document.getElementById('colabRuntimeStatus');
- if(!connect||!authStatus||!check||!select||!start||!runtimeStatus)return;
- let connected=false, poll=null;
- async function refreshAuth(){
-  try{
-   const r=await fetch('/colab/oauth/status');const d=await r.json();
-   connected=!!d.connected;
-   if(!d.oauth_configured){authStatus.textContent='Google OAuth setup is pending server configuration.';connect.textContent='Google connection not configured';connect.removeAttribute('href');connect.style.opacity='.55';}
-   else if(connected){authStatus.textContent='Connected: '+(d.email||'Google account');connect.textContent='Google account connected ✓';connect.href='/colab/oauth/start';connect.style.opacity='1';}
-   else{authStatus.textContent='Google account not connected.';connect.textContent='Connect Google account';connect.href='/colab/oauth/start';connect.style.opacity='1';}
-   check.disabled=!connected;start.disabled=!connected||!select.value;
-  }catch(e){authStatus.textContent='Could not check Google connection.'}
- }
- check.addEventListener('click',async()=>{
-  if(!connected)return;check.disabled=true;authStatus.textContent='Checking GPU eligibility with Google…';select.replaceChildren();
-  try{
-   const r=await fetch('/colab/runtime-specs');const d=await r.json();if(!r.ok)throw Error(d.detail||'Eligibility check failed');
-   const eligible=(d.runtime_specs||[]).filter(x=>x.eligible);
-   if(!eligible.length){select.add(new Option('No eligible GPU runtime reported',''));authStatus.textContent='Google reports no currently eligible GPU runtime for this account.';start.disabled=true;return}
-   eligible.forEach(x=>{const k=x.key;const label=(k.accelerator||'GPU')+' · '+(k.shape||'standard');select.add(new Option(label,JSON.stringify(k)))});
-   authStatus.textContent=eligible.length+' eligible GPU option(s) reported by Google.';start.disabled=false;
-  }catch(e){authStatus.textContent='GPU eligibility check failed: '+e.message}
-  finally{check.disabled=!connected}
- });
- select.addEventListener('change',()=>{start.disabled=!connected||!select.value});
- start.addEventListener('click',async()=>{
-  let runtimeSpec;try{runtimeSpec=JSON.parse(select.value)}catch{return}
-  start.disabled=true;runtimeStatus.textContent='Requesting a temporary Colab GPU runtime…';
-  try{
-   const r=await fetch('/colab/runtime',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({runtime_spec:runtimeSpec})});
-   const d=await r.json();if(!r.ok)throw Error(d.detail||'Runtime request failed');
-   runtimeStatus.textContent=d.message||'Waiting for Colab…';
-   if(poll)clearInterval(poll);
-   poll=setInterval(async()=>{
-    try{
-     const s=await fetch('/colab/runtime/status');const x=await s.json();if(!s.ok)throw Error(x.detail||'Status unavailable');
-     if(x.status==='ready'){clearInterval(poll);poll=null;runtimeStatus.textContent='Colab GPU ready ('+(x.accelerator||'GPU')+'). Automatic video execution is not connected yet.';start.disabled=false}
-     else if(x.status==='failed'){clearInterval(poll);poll=null;runtimeStatus.textContent='Google could not provision this runtime. Try again later or check account eligibility.';start.disabled=false}
-     else runtimeStatus.textContent='Colab is provisioning the GPU runtime…';
-    }catch(e){runtimeStatus.textContent='Waiting for Colab status: '+e.message}
-   },6000);
-  }catch(e){runtimeStatus.textContent='Could not start GPU runtime: '+e.message;start.disabled=false}
- });
- refreshAuth();
- if(new URLSearchParams(location.search).has('colab'))refreshAuth();
-})();
-</script>
+
 
 </body></html>
