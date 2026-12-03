@@ -191,6 +191,12 @@ async function explainPrompt(){
   }else{
    labelStatus.textContent='Labelled-data guidance unavailable; the creator brief still provides the scene plan.';
   }
+  const humanInfo=data.human_realism||plan.human_realism||{};
+  if(humanInfo.human_subject_detected){
+   labelStatus.textContent+=' · human realism guidance active';
+  }else if(modelInfo.human_subject_detected===false){
+   labelStatus.textContent+=' · no human subject detected';
+  }
   state.textContent='PROMPT + SCENE PLAN READY';return data;
  }catch(error){state.textContent='ANALYSIS UNAVAILABLE';out.textContent='Could not explain this prompt: '+error.message;throw error}
  finally{button.disabled=false}
