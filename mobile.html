@@ -275,30 +275,24 @@ document.getElementById('assembleClips').onclick=async()=>{const b=document.getE
    }finally{button.disabled=false;button.textContent='Run model evaluation'}
  });
 })();
+
+</script><script>
+// Isolated handler so failures in other AI Lab scripts cannot block this check.
 (()=>{
  const button=document.getElementById('runHumanRealismEvaluation');
- if(!button)return;
  const status=document.getElementById('humanRealismEvalStatus');
  const results=document.getElementById('humanRealismEvalResults');
+ if(!button||!status||!results)return;
  button.addEventListener('click',async()=>{
   button.disabled=true;button.textContent='Checking…';status.textContent='Testing human and non-human prompts, including Telugu cues…';results.hidden=true;
   try{
    const response=await fetch('/model/evaluate-human-realism',{method:'POST',headers:{'Accept':'application/json'}});
-   const data=await response.json();
-   if(!response.ok)throw new Error(data.detail||'Evaluation request failed');
+   const raw=await response.text();let data={};try{data=raw?JSON.parse(raw):{}}catch{throw new Error('Server returned a non-JSON response (HTTP '+response.status+').')}
+   if(!response.ok)throw new Error(data.detail||'Evaluation request failed (HTTP '+response.status+').');
    results.replaceChildren();
-   const summary=document.createElement('p');
-   summary.textContent=data.passed+'/'+data.cases_evaluated+' passed · '+Math.round((data.pass_rate||0)*100)+'%';
-   summary.style.fontWeight='800';results.appendChild(summary);
-   (data.results||[]).forEach(item=>{
-    const row=document.createElement('div');row.className='eval-row';
-    const label=document.createElement('span');label.textContent=item.id.replaceAll('_',' ');
-    const value=document.createElement('strong');value.textContent=item.pass?'PASS':'FAIL';value.className=item.pass?'good':'bad';
-    row.append(label,value);results.appendChild(row);
-   });
-   const note=document.createElement('p');note.textContent=data.scope_warning||'Text-only checks; generated video quality was not measured.';
-   note.style.cssText='font-size:11px;color:#d6bd8c;line-height:1.5';results.appendChild(note);
-   results.hidden=false;
+   const summary=document.createElement('p');summary.textContent=String(data.passed??0)+'/'+String(data.cases_evaluated??0)+' passed · '+Math.round((data.pass_rate||0)*100)+'%';summary.style.fontWeight='800';results.appendChild(summary);
+   (data.results||[]).forEach(item=>{const row=document.createElement('div');row.className='eval-row';const label=document.createElement('span');label.textContent=String(item.id||'test').replaceAll('_',' ');const value=document.createElement('strong');value.textContent=item.pass?'PASS':'FAIL';value.className=item.pass?'good':'bad';row.append(label,value);results.appendChild(row)});
+   const note=document.createElement('p');note.textContent=data.scope_warning||'Text-only checks; generated video quality was not measured.';note.style.cssText='font-size:11px;color:#d6bd8c;line-height:1.5';results.appendChild(note);results.hidden=false;
    status.textContent=data.failed===0?'All text checks passed. No video was generated or changed.':'Some checks failed; review the cases above.';
   }catch(error){status.textContent='Evaluation failed: '+error.message}
   finally{button.disabled=false;button.textContent='Run human realism checks'}
