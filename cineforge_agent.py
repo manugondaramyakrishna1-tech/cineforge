@@ -89,8 +89,9 @@ def enhance_scene_prompts(scenes, style="cinematic"):
 
 
 
+
 def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5, aspect_ratio: str = "9:16", narration_language: str = "en"):
-    """Build a detailed, transparent interpretation of a video prompt using local rules only."""
+    """Create a detailed creator-style video brief using transparent local rules, not an LLM."""
     import re
     raw = (raw_prompt or "").strip()
     if len(raw) < 3:
@@ -103,24 +104,25 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         "mr": "Marathi", "pa": "Punjabi", "ur": "Urdu"
     }
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw) if s.strip()]
-    subject = "the main subject described in your prompt"
-    action = "the action described in your prompt"
     action_verbs = (
         "explains", "walks", "runs", "cooks", "prepares", "explores", "visits",
         "shows", "teaches", "introduces", "discovers", "talks", "speaks",
         "presents", "dances", "sings", "builds", "demonstrates", "drives",
-        "rides", "opens", "creates", "examines", "looks", "smiles", "moves"
+        "rides", "opens", "creates", "examines", "looks", "smiles", "moves",
+        "interviews", "reviews", "unboxes", "mixes", "cuts", "serves",
+        "travels", "enters", "leaves", "holds", "points", "reveals"
     )
     verb_pattern = "|".join(re.escape(v) for v in sorted(action_verbs, key=len, reverse=True))
+    subject = "the main subject described in your prompt"
+    action = "the action described in your prompt"
     subject_match = re.search(
-        rf"\b(?:a|an|the)\s+([\w'-]+(?:\s+[\w'-]+){{0,3}}?)\s+({verb_pattern})\b",
+        rf"\b(?:a|an|the)\s+([\w'-]+(?:\s+[\w'-]+){{0,4}}?)\s+({verb_pattern})\b",
         raw, re.I
     )
     if subject_match:
         subject = subject_match.group(1).strip()
         action = subject_match.group(2).lower()
     else:
-        # Preserve an explicit named subject or noun phrase when a verb match is absent.
         first = sentences[0] if sentences else raw
         subject = first[:100].rstrip(" ,.")
 
@@ -134,63 +136,106 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         return fallback
 
     setting = extract_after(
-        ["inside", "outside", "near", "within", "around", "on", "in", "at"],
-        "No exact location is named; keep the background faithful to the prompt."
+        ["inside", "outside", "near", "within", "around", "at", "on", "in"],
+        "not specified; preserve the environment described by the prompt"
     )
     if setting.lower() in {"sunrise", "morning", "noon", "afternoon", "sunset", "dusk", "night", "midnight"}:
-        setting = "No exact location is named; keep the background faithful to the prompt."
-    time_of_day = next((x for x in ("sunrise", "morning", "noon", "afternoon", "sunset", "dusk", "night", "midnight")
-                        if re.search(r"\b" + x + r"\b", lower)), "not specified")
-    weather = next((x for x in ("rainy", "raining", "foggy", "misty", "snowy", "windy", "sunny", "cloudy", "stormy")
-                    if re.search(r"\b" + x + r"\b", lower)), "not specified")
-    mood_terms = ("peaceful", "calm", "dramatic", "joyful", "tense", "mysterious", "romantic", "energetic", "inspiring", "emotional")
+        setting = "not specified; preserve the environment described by the prompt"
+
+    time_terms = ("sunrise", "morning", "noon", "afternoon", "sunset", "dusk", "night", "midnight", "golden hour")
+    time_of_day = next((x for x in time_terms if re.search(r"\b" + re.escape(x) + r"\b", lower)), "not specified")
+    weather_terms = ("rainy", "raining", "foggy", "misty", "snowy", "windy", "sunny", "cloudy", "stormy")
+    weather = next((x for x in weather_terms if re.search(r"\b" + x + r"\b", lower)), "not specified")
+    mood_terms = ("peaceful", "calm", "dramatic", "joyful", "tense", "mysterious", "romantic", "energetic", "inspiring", "emotional", "playful", "serious")
     mood = next((x for x in mood_terms if re.search(r"\b" + x + r"\b", lower)), "not specified")
-    camera_terms = ("close-up", "close up", "wide shot", "aerial", "drone", "tracking shot", "pan", "tilt", "zoom", "handheld", "static camera", "over-the-shoulder")
-    camera = next((x for x in camera_terms if x in lower), "not specified; use a stable, purposeful cinematic view")
-    lighting_terms = ("golden hour", "soft light", "backlit", "low-key lighting", "bright lighting", "natural light", "neon lighting", "studio lighting")
-    lighting = next((x for x in lighting_terms if x in lower), "not specified; use lighting that fits the stated environment")
+
+    camera_terms = ("close-up", "close up", "wide shot", "aerial", "drone", "tracking shot", "pan", "tilt", "zoom", "handheld", "static camera", "over-the-shoulder", "point of view", "POV")
+    camera = next((x for x in camera_terms if x in lower), "not specified; choose a steady shot that keeps the main action clear")
+    lighting_terms = ("golden hour", "soft light", "backlit", "low-key lighting", "bright lighting", "natural light", "neon lighting", "studio lighting", "candlelight")
+    lighting = next((x for x in lighting_terms if x in lower), "not specified; use lighting that fits the stated place and time")
+
     mentioned_language = next((name for code, name in language_names.items()
         if re.search(r"\b" + re.escape(name.lower()) + r"\b", lower)), None)
-    speech_terms = ("speaks", "speaking", "explains", "says", "talks", "narrates", "interviews", "voiceover", "voice over", "narration", "dialogue")
+    speech_terms = ("speaks", "speaking", "explains", "says", "talks", "narrates", "interviews", "voiceover", "voice over", "narration", "dialogue", "presenter")
     has_speech = any(term in lower for term in speech_terms)
     language = mentioned_language or (language_names.get(narration_language, "selected language") if has_speech else "not requested")
+
+    style_key = (style or "cinematic").lower()
     style_text = {
-        "cinematic": "cinematic framing, natural depth and controlled camera movement",
-        "dream": "soft, dreamlike visual treatment",
-        "neon": "neon-lit atmosphere and strong contrast",
-        "minimal": "clean, minimal visual composition",
-        "documentary": "observational documentary treatment",
-        "anime": "stylized anime visual treatment"
-    }.get((style or "cinematic").lower(), "a visual treatment guided by the prompt")
-    ratio_label = {"9:16": "vertical portrait", "16:9": "horizontal landscape", "1:1": "square"}.get(aspect_ratio, aspect_ratio)
+        "cinematic": "cinematic live-action framing, natural depth and purposeful camera movement",
+        "dream": "soft, dreamlike visual treatment with gentle transitions in light",
+        "neon": "neon-lit atmosphere, reflective surfaces and controlled contrast",
+        "minimal": "clean composition, restrained visual detail and an uncluttered frame",
+        "documentary": "observational documentary treatment with natural, believable details",
+        "anime": "stylized anime visual treatment with consistent character design"
+    }.get(style_key, "a visual treatment guided by the prompt")
+    ratio_label = {"9:16": "vertical portrait (9:16)", "16:9": "horizontal landscape (16:9)", "1:1": "square (1:1)"}.get(aspect_ratio, aspect_ratio)
     seconds = max(1, min(15, int(duration)))
 
-    # Only claim details the prompt contains; other choices are explicitly marked unspecified.
+    # Build a time-aware sequence. Do not invent plot events or dialogue.
+    if seconds == 1:
+        sequence = [
+            {"time": "0–1 sec", "beat": "Single visual moment", "direction": "Show the subject and the defining action clearly in one readable composition."}
+        ]
+    elif seconds <= 3:
+        sequence = [
+            {"time": "Opening", "beat": "Establish", "direction": "Introduce the subject and the visible setting immediately."},
+            {"time": "Remainder", "beat": "Main action", "direction": f"Show {action} clearly and end on the most readable moment of that action."}
+        ]
+    else:
+        sequence = [
+            {"time": "Opening · first 20%", "beat": "Establish the scene", "direction": f"Introduce {subject} and establish the environment without adding a new event."},
+            {"time": "Middle · next 60%", "beat": "Show the main action", "direction": f"Keep attention on {action}; make the movement easy to follow and keep the subject recognisable."},
+            {"time": "Ending · final 20%", "beat": "Finish the moment", "direction": "Complete the described action and hold a clean final frame; do not invent an extra story twist."}
+        ]
+
+    audio_plan = (
+        f"Spoken delivery in {language}; keep the voice aligned with the requested speaking or explaining action. "
+        "No exact dialogue was supplied, so do not fabricate a word-for-word script."
+        if has_speech else
+        "No dialogue or narration is explicitly requested. Keep the clip silent unless audio is separately selected."
+    )
+    continuity = (
+        "Maintain the same subject identity, clothing, props, location and lighting throughout. "
+        "Use natural timing and physically plausible movement; avoid sudden identity or scene changes."
+    )
+    avoid = "Avoid unrelated characters, locations, objects, actions, on-screen text and unsupported story details."
     details = [
+        ("Core idea", f"Show {subject} as the focal subject, with the action: {action}."),
         ("Subject", subject),
         ("Main action", action),
         ("Location", setting),
-        ("Time of day", time_of_day),
-        ("Weather", weather),
-        ("Mood", mood),
-        ("Camera direction", camera),
+        ("Time and atmosphere", f"{time_of_day}; weather: {weather}; mood: {mood}"),
+        ("Shot and camera", camera),
         ("Lighting", lighting),
-        ("Speech", f"{language} speech/narration requested" if has_speech else "No speech explicitly requested"),
-        ("Visual style", style_text),
-        ("Format", ratio_label),
-        ("Length", f"{seconds} seconds")
+        ("Visual treatment", style_text),
+        ("Story sequence", "Opening → main action → clear ending" if seconds > 3 else "Short, focused visual sequence"),
+        ("Audio direction", audio_plan),
+        ("Continuity", continuity),
+        ("Avoid", avoid),
+        ("Video format", ratio_label),
+        ("Duration", f"{seconds} seconds")
     ]
+
+    sequence_text = "\n".join(
+        f"{item['time']} — {item['beat']}: {item['direction']}" for item in sequence
+    )
     explanation = (
-        f"Here is the video brief I understood from your prompt.\n\n"
-        f"STORY: The video should focus on {subject} and show {action}. "
-        f"The setting is {setting}. The requested atmosphere is {mood}; "
-        f"time of day: {time_of_day}; weather: {weather}.\n\n"
-        f"VISUAL DIRECTION: Use {style_text}. Camera direction: {camera}. "
-        f"Lighting: {lighting}. Keep the main subject recognisable and the environment consistent "
-        f"throughout the clip. Use natural, physically believable movement and a clear focal point.\n\n"
-        f"AUDIO: {'Include spoken delivery in ' + language + ' and match it to the requested speaking action.' if has_speech else 'The prompt does not request dialogue or narration, so do not assume spoken audio.'}\n\n"
-        f"OUTPUT: Create one coherent {ratio_label} video, approximately {seconds} seconds long. "
-        f"Do not add unrelated characters, locations, events, captions or objects that were not requested."
+        f"CREATOR'S VIDEO BRIEF\n\n"
+        f"WHAT YOUR IDEA MEANS\n"
+        f"Create a video centred on {subject}. The key action is {action}. "
+        f"The location is {setting}. The requested time is {time_of_day}, "
+        f"with {weather} conditions and a {mood} mood where specified.\n\n"
+        f"HOW THE VIDEO SHOULD PLAY\n{sequence_text}\n\n"
+        f"VISUAL AND CAMERA DIRECTION\n"
+        f"Use {style_text}. Camera: {camera}. Lighting: {lighting}. "
+        f"Keep the subject as the clear focal point, with a readable foreground and background. "
+        f"Movement should feel smooth and physically believable.\n\n"
+        f"VOICE AND SOUND\n{audio_plan}\n\n"
+        f"CONTINUITY AND QUALITY\n{continuity} {avoid}\n\n"
+        f"FINAL OUTPUT\n"
+        f"One {ratio_label} video, {seconds} seconds long. Follow the prompt's actual idea; "
+        f"where a detail is not specified, keep it neutral instead of making up a new detail."
     )
     return {
         "explanation": explanation,
@@ -203,7 +248,11 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5,
         "format": ratio_label,
         "duration_seconds": seconds,
         "details": [{"label": label, "value": value} for label, value in details],
+        "sequence": sequence,
+        "audio_plan": audio_plan,
+        "continuity": continuity,
+        "avoid": avoid,
         "source_prompt": raw,
-        "analysis_mode": "local_rule_based_prompt_interpretation",
-        "note": "Detailed local prompt interpretation, not an LLM. Unspecified details are labelled rather than invented."
+        "analysis_mode": "local_rule_based_creator_brief",
+        "note": "Expanded creator-style brief generated by local rules, not an LLM or the YouTube Create model."
     }
