@@ -64,7 +64,7 @@ def _read_completed_event(response, progress_callback=None):
                 else:
                     detail = str(decoded)
                 detail_text = str(detail)
-                quota_match = re.search(r"exceeded your zerogpu quota\\s*\\((\\d+)s requested vs\\.\\s*(\\d+)s left\\)\\.\\s*try again in\\s*([0-9:]+)", detail_text, re.IGNORECASE)
+                quota_match = re.search(r"exceeded your zerogpu quota\s*\((\d+)s requested vs\.\s*(\d+)s left\)\.\s*try again in\s*([0-9:]+)", detail_text, re.IGNORECASE)
                 if quota_match:
                     requested_s, remaining_s, retry_after = quota_match.groups()
                     raise RuntimeError(
