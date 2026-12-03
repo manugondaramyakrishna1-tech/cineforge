@@ -142,6 +142,11 @@ main>section.card select,main>section.card input[type=number]{background:#101010
 <label for="gpuVideoImport" style="display:block;margin:16px 0 7px;font-size:11px;font-weight:700">IMPORT GENERATED MP4</label>
 <input id="gpuVideoImport" type="file" accept="video/mp4,.mp4" style="width:100%;padding:12px;border:1px solid #414141;border-radius:11px;background:#101010;color:#eee">
 <div id="gpuScriptStatus" role="status" aria-live="polite" style="font-size:12px;color:#c5bdd6;margin-top:10px">GPU script will be prepared privately by CineForge.</div>
+<div id="gpuJobCodeWrap" hidden style="margin-top:10px">
+<label for="gpuJobCode" style="font-size:11px;font-weight:700">PRIVATE COLAB JOB CODE</label>
+<input id="gpuJobCode" readonly aria-label="Private Colab job code" style="width:100%;padding:12px;border:1px solid #414141;border-radius:10px;background:#101010;color:#eee">
+<button id="copyGpuJobCode" type="button" style="margin-top:8px">Copy job code</button>
+</div>
 <div id="gpuImportStatus" role="status" style="font-size:11px;color:#aaa;margin-top:9px">After running the GPU notebook, import the MP4 here to preview it in CineForge.</div>
 <video id="gpuImportedPreview" controls playsinline hidden style="width:100%;max-height:55vh;margin-top:12px;background:#000;border-radius:12px"></video>
 <a id="gpuImportedDownload" hidden download="cineforge-colab-video.mp4" style="display:block;margin-top:10px;color:#c5aaff">Save imported MP4</a>
@@ -351,22 +356,44 @@ document.getElementById('assembleClips').onclick=async()=>{const b=document.getE
   if(prompt.length<3){status.textContent='Enter a video prompt first.';return}
   if(!Number.isInteger(duration)||duration<1||duration>6){status.textContent='Choose a duration from 1 to 6 seconds.';return}
   button.disabled=true;button.textContent='Generating…';
-  status.textContent='Generating the GPU script privately on the CineForge backend…';
+  status.textContent='Preparing your private GPU job…';
   try{
    const format=document.getElementById('format').value;
    const aspect_ratio=format==='landscape'?'16:9':format==='square'?'1:1':'9:16';
    const response=await fetch('/gpu-studio/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,duration,aspect_ratio})});
    const raw=await response.text();let result={};try{result=raw?JSON.parse(raw):{}}catch{throw new Error('Backend returned an invalid response.')}
-   if(!response.ok)throw new Error(result.detail||'Script generation failed.');
-   if(!result.generated)throw new Error('Backend did not confirm script generation.');
-   status.textContent=result.execution_ready_on_this_server?'GPU script generated successfully.':'GPU script generated successfully. This server has no CUDA GPU; open the GPU runtime to execute it.';
-   button.textContent='Script generated ✓';
-   window.cineforgeGpuScriptId=result.script_id;
-  }catch(error){
-   status.textContent='Could not generate GPU script: '+error.message;
-   button.textContent='Retry GPU script';
-  }finally{button.disabled=false}
- });
+   if(!response.ok)throw new Error(result.detail||'GPU job preparation failed.');
+   if(!result.generated||!result.job_code)throw new Error('Backend did not confirm the private job.');
+   const code=document.getElementById('gpuJobCode');code.value=result.job_code;document.getElementById('gpuJobCodeWrap').hidden=false;
+   button.textContent='GPU job prepared ✓';
+   status.textContent='Private job ready. Copy the job code, open the GPU runtime, and run the notebook. CineForge will receive the MP4 when generation finishes.';
+   window.cineforgeGpuJobCode=result.job_code;
+   document.getElementById('copyGpuJobCode').onclick=async()=>{
+    try{await navigator.clipboard.writeText(code.value);status.textContent='Job code copied. Paste it into the Colab notebook.'}
+    catch{code.focus();code.select();status.textContent='Select and copy the job code, then paste it into Colab.'}
+   };
+   const colab=document.getElementById('openColabGpu');colab.textContent='Open CineForge GPU runtime ↗';
+   window.cineforgeGpuPollTimer&&clearInterval(window.cineforgeGpuPollTimer);
+   window.cineforgeGpuPollTimer=setInterval(async()=>{
+    try{
+     const r=await fetch('/gpu-studio/status/'+encodeURIComponent(result.job_code));const j=await r.json();
+     if(!r.ok)throw new Error(j.detail||'Status unavailable');
+     if(j.status==='running')status.textContent='Colab is generating your video…';
+     if(j.status==='completed'){
+      clearInterval(window.cineforgeGpuPollTimer);
+      const video=document.getElementById('gpuImportedPreview'),download=document.getElementById('gpuImportedDownload');
+      const url='/gpu-studio/video/'+encodeURIComponent(result.job_code);
+      video.src=url;video.hidden=false;download.href=url;download.hidden=false;download.download='cineforge-gpu-video.mp4';
+      document.getElementById('gpuImportStatus').textContent='Generated MP4 received from Colab and saved on CineForge.';
+      status.textContent='Video generated successfully and received by CineForge.';
+      video.scrollIntoView({behavior:'smooth',block:'center'});
+     }
+     if(j.status==='failed'){clearInterval(window.cineforgeGpuPollTimer);status.textContent='GPU generation failed: '+(j.error||'Unknown error');}
+    }catch(error){status.textContent='Waiting for Colab connection… '+error.message}
+   },5000);
+  }catch(error){status.textContent='Could not prepare GPU job: '+error.message;button.textContent='Retry GPU script';}
+  finally{button.disabled=false}
+ });;
 })();
 </script>
 </body></html>
