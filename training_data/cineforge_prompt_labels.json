@@ -1,0 +1,328 @@
+{
+  "dataset_name": "CineForge Prompt Understanding",
+  "dataset_version": "1.0.0",
+  "language": "en",
+  "purpose": "Supervised examples for extracting structured video briefs and scene plans from user prompts. These examples are starter data and have not been used to train or fine-tune a model.",
+  "label_schema": {
+    "category": ["education", "travel", "cooking", "product_demo", "storytelling", "nature", "advertisement", "tutorial", "other"],
+    "realism": ["photorealistic", "stylized", "animation", "documentary"],
+    "camera": ["wide_establishing", "medium_shot", "close_up", "tracking", "pan", "tilt", "drone", "static", "mixed"],
+    "lighting": ["natural_daylight", "golden_hour", "blue_hour", "studio_soft", "dramatic", "low_key", "mixed"],
+    "aspect_ratio": ["16:9", "9:16", "1:1", "4:3", "21:9"],
+    "narration_language": ["English", "Telugu", "Hindi", "Tamil", "Kannada", "Malayalam", "none", "unspecified"],
+    "subtitle_mode": ["on", "off", "unspecified"]
+  },
+  "examples": [
+    {
+      "id": "cf-0001",
+      "prompt": "Create a realistic 20-second video explaining how rain forms, with a friendly Telugu voiceover and clear labels on screen.",
+      "labels": {
+        "category": "education",
+        "subject": "the water cycle and rain formation",
+        "action": "explain evaporation, condensation, cloud formation, and precipitation",
+        "setting": "clear educational atmosphere with sky and cloud visuals",
+        "mood": "friendly, informative",
+        "visual_style": "clean cinematic educational documentary",
+        "realism": "documentary",
+        "camera": ["wide_establishing", "close_up", "mixed"],
+        "lighting": ["natural_daylight", "studio_soft"],
+        "narration_language": "Telugu",
+        "subtitle_mode": "on",
+        "duration_seconds": 20,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "introduce the water cycle", "visual": "sunlight warming a lake and water evaporating"},
+          {"order": 2, "purpose": "explain condensation", "visual": "water vapor gathering into clouds"},
+          {"order": 3, "purpose": "show precipitation", "visual": "rain falling from clouds onto green land"}
+        ],
+        "continuity_constraints": ["keep the same visual language throughout", "use accurate scientific labels", "keep Telugu narration synchronized with each explanation"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0002",
+      "prompt": "A cinematic vertical travel reel of Hyderabad at sunrise, showing Charminar, busy streets, and local food. No narration, only gentle instrumental music.",
+      "labels": {
+        "category": "travel",
+        "subject": "Hyderabad city and local culture",
+        "action": "show recognizable city landmarks, street life, and food",
+        "setting": "Hyderabad at sunrise",
+        "mood": "warm, energetic, inviting",
+        "visual_style": "cinematic travel reel",
+        "realism": "photorealistic",
+        "camera": ["drone", "tracking", "close_up", "mixed"],
+        "lighting": ["golden_hour", "natural_daylight"],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 25,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {"order": 1, "purpose": "establish the destination", "visual": "wide sunrise view of the city"},
+          {"order": 2, "purpose": "feature a landmark", "visual": "cinematic view of Charminar and surrounding streets"},
+          {"order": 3, "purpose": "show local culture", "visual": "close shots of food preparation and street activity"}
+        ],
+        "continuity_constraints": ["maintain sunrise color and time-of-day continuity", "do not invent landmark signage"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0003",
+      "prompt": "Show how to make vegetable biryani step by step in a bright home kitchen. Use Hindi narration and subtitles.",
+      "labels": {
+        "category": "cooking",
+        "subject": "vegetable biryani",
+        "action": "demonstrate ingredients, preparation, layering, and serving",
+        "setting": "bright home kitchen",
+        "mood": "welcoming, practical",
+        "visual_style": " appetizing food tutorial with clear instructional shots",
+        "realism": "photorealistic",
+        "camera": ["overhead", "close_up", "medium_shot"],
+        "lighting": ["natural_daylight", "studio_soft"],
+        "narration_language": "Hindi",
+        "subtitle_mode": "on",
+        "duration_seconds": 45,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "introduce ingredients", "visual": "neatly arranged vegetables, rice, herbs, and spices"},
+          {"order": 2, "purpose": "show preparation", "visual": "close shots of chopping and cooking ingredients"},
+          {"order": 3, "purpose": "show layering and finish", "visual": "layering rice and vegetables, then finished biryani served"}
+        ],
+        "continuity_constraints": ["keep ingredient appearance consistent", "show steps in logical order", "avoid unsupported cooking times or quantities"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0004",
+      "prompt": "Make a 15-second premium product video for a reusable steel water bottle, with rotating close-ups on a neutral studio background. No voice.",
+      "labels": {
+        "category": "product_demo",
+        "subject": "reusable steel water bottle",
+        "action": "show product shape, finish, lid, and details",
+        "setting": "minimal neutral studio",
+        "mood": "premium, clean",
+        "visual_style": "minimal luxury product commercial",
+        "realism": "photorealistic",
+        "camera": ["close_up", "tracking", "mixed"],
+        "lighting": ["studio_soft"],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 15,
+        "aspect_ratio": "1:1",
+        "scenes": [
+          {"order": 1, "purpose": "hero reveal", "visual": "bottle centered against a clean neutral background"},
+          {"order": 2, "purpose": "show details", "visual": "slow close-up rotation highlighting surface and lid"},
+          {"order": 3, "purpose": "finish", "visual": "stable hero shot with uncluttered composition"}
+        ],
+        "continuity_constraints": ["preserve the same bottle design and proportions", "do not add unprovided logos or product claims"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0005",
+      "prompt": "Create a short emotional story about a child planting a tree with a grandparent, ending years later with the tree grown tall.",
+      "labels": {
+        "category": "storytelling",
+        "subject": "a child, a grandparent, and a tree",
+        "action": "plant a sapling together and later revisit the grown tree",
+        "setting": "family garden across two points in time",
+        "mood": "hopeful, heartfelt",
+        "visual_style": "gentle cinematic family short film",
+        "realism": "photorealistic",
+        "camera": ["medium_shot", "close_up", "wide_establishing", "mixed"],
+        "lighting": ["golden_hour", "natural_daylight"],
+        "narration_language": "unspecified",
+        "subtitle_mode": "unspecified",
+        "duration_seconds": 30,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "introduce the relationship", "visual": "grandparent and child preparing a small sapling"},
+          {"order": 2, "purpose": "show the shared action", "visual": "both planting and watering the sapling"},
+          {"order": 3, "purpose": "show the passage of time", "visual": "match cut to the same garden with a mature tree"}
+        ],
+        "continuity_constraints": ["retain recognizable garden layout", "show a clear passage of time", "keep characters visually consistent"],
+        "uncertain_fields": ["narration_language", "subtitle_mode"]
+      }
+    },
+    {
+      "id": "cf-0006",
+      "prompt": "A photorealistic nature film of elephants walking through a green forest near a river, with ambient forest sounds and no text.",
+      "labels": {
+        "category": "nature",
+        "subject": "elephants in a forest ecosystem",
+        "action": "walk calmly through the forest near a river",
+        "setting": "lush forest and river",
+        "mood": "peaceful, immersive",
+        "visual_style": "wildlife documentary",
+        "realism": "documentary",
+        "camera": ["wide_establishing", "tracking", "close_up"],
+        "lighting": ["natural_daylight"],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 30,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "establish habitat", "visual": "wide view of green forest and river"},
+          {"order": 2, "purpose": "observe wildlife", "visual": "elephants walking naturally through the vegetation"},
+          {"order": 3, "purpose": "close observation", "visual": "respectful close-up of elephants near the river"}
+        ],
+        "continuity_constraints": ["depict natural animal behavior", "avoid human interaction unless requested", "do not imply staged wildlife behavior"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0007",
+      "prompt": "Make a vertical 30-second ad for a neighborhood bicycle repair shop. Show a mechanic checking brakes and adjusting a wheel. Add upbeat English narration.",
+      "labels": {
+        "category": "advertisement",
+        "subject": "bicycle repair service",
+        "action": "inspect brakes and adjust a bicycle wheel",
+        "setting": "small neighborhood bicycle workshop",
+        "mood": "helpful, energetic, trustworthy",
+        "visual_style": "local business promotional video",
+        "realism": "photorealistic",
+        "camera": ["medium_shot", "close_up", "tracking"],
+        "lighting": ["natural_daylight", "studio_soft"],
+        "narration_language": "English",
+        "subtitle_mode": "unspecified",
+        "duration_seconds": 30,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {"order": 1, "purpose": "introduce the service", "visual": "exterior or interior view of a tidy repair shop"},
+          {"order": 2, "purpose": "show expertise", "visual": "mechanic carefully checking brakes and wheel alignment"},
+          {"order": 3, "purpose": "call to action", "visual": "finished bicycle ready for collection"}
+        ],
+        "continuity_constraints": ["do not invent shop name, address, prices, or guarantees", "show safe repair practices"],
+        "uncertain_fields": ["subtitle_mode"]
+      }
+    },
+    {
+      "id": "cf-0008",
+      "prompt": "Teach viewers how to create a simple paper airplane in a top-down tutorial. Use English voiceover and large readable step numbers.",
+      "labels": {
+        "category": "tutorial",
+        "subject": "simple paper airplane",
+        "action": "demonstrate folding steps in sequence",
+        "setting": "clean tabletop workspace",
+        "mood": "clear, encouraging",
+        "visual_style": "minimal step-by-step instructional video",
+        "realism": "photorealistic",
+        "camera": ["overhead", "close_up"],
+        "lighting": ["studio_soft"],
+        "narration_language": "English",
+        "subtitle_mode": "on",
+        "duration_seconds": 40,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "show materials", "visual": "single sheet of paper on a clear tabletop"},
+          {"order": 2, "purpose": "demonstrate folds", "visual": "hands folding paper with one step shown at a time"},
+          {"order": 3, "purpose": "show result", "visual": "completed paper airplane resting on the table"}
+        ],
+        "continuity_constraints": ["keep paper orientation consistent", "show folds in correct order", "keep on-screen numbers readable"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0009",
+      "prompt": "Create a dramatic 12-second cinematic shot of storm clouds moving over a coastal cliff at blue hour. No people and no narration.",
+      "labels": {
+        "category": "nature",
+        "subject": "storm clouds and coastal cliff",
+        "action": "clouds move over the coastline",
+        "setting": "coastal cliff at blue hour",
+        "mood": "dramatic, atmospheric",
+        "visual_style": "cinematic landscape film",
+        "realism": "photorealistic",
+        "camera": ["wide_establishing", "slow_pan"],
+        "lighting": ["blue_hour", "dramatic"],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 12,
+        "aspect_ratio": "21:9",
+        "scenes": [
+          {"order": 1, "purpose": "establish atmosphere", "visual": "wide coastal cliff beneath layered storm clouds"},
+          {"order": 2, "purpose": "emphasize movement", "visual": "slow cinematic pan as clouds drift over the sea"}
+        ],
+        "continuity_constraints": ["no people or buildings", "preserve coastline geography between shots", "avoid depicting dangerous weather impacts not requested"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0010",
+      "prompt": "Explain how a solar panel produces electricity in a 25-second video. Use simple English narration, animated diagrams, and subtitles.",
+      "labels": {
+        "category": "education",
+        "subject": "solar photovoltaic electricity generation",
+        "action": "explain sunlight conversion into electrical energy",
+        "setting": "clean educational visual environment with rooftop solar panels",
+        "mood": "clear, informative",
+        "visual_style": "simple science explainer with animated diagrams",
+        "realism": "animation",
+        "camera": ["wide_establishing", "close_up", "mixed"],
+        "lighting": ["natural_daylight", "studio_soft"],
+        "narration_language": "English",
+        "subtitle_mode": "on",
+        "duration_seconds": 25,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "introduce solar panels", "visual": "sunlight falling on rooftop solar panels"},
+          {"order": 2, "purpose": "explain conversion", "visual": "simple labeled diagram showing light converted to electrical energy"},
+          {"order": 3, "purpose": "show use", "visual": "home using electricity generated by the panels"}
+        ],
+        "continuity_constraints": ["use scientifically accurate labels", "avoid unsupported efficiency or savings claims", "keep diagrams simple and readable"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0011",
+      "prompt": "Create a 20-second Telugu-language educational reel about saving water at home, with three practical tips and clear subtitles.",
+      "labels": {
+        "category": "education",
+        "subject": "water conservation at home",
+        "action": "present three practical household water-saving tips",
+        "setting": "modern home",
+        "mood": "positive, practical",
+        "visual_style": "bright social-media educational reel",
+        "realism": "photorealistic",
+        "camera": ["medium_shot", "close_up", "mixed"],
+        "lighting": ["natural_daylight"],
+        "narration_language": "Telugu",
+        "subtitle_mode": "on",
+        "duration_seconds": 20,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {"order": 1, "purpose": "introduce the topic", "visual": "water tap in a home"},
+          {"order": 2, "purpose": "show practical tips", "visual": "turning off taps and using water carefully"},
+          {"order": 3, "purpose": "summarize", "visual": "simple visual recap of three tips"}
+        ],
+        "continuity_constraints": ["use exactly three tips", "keep Telugu narration and subtitles aligned", "avoid unverified numerical claims"],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-0012",
+      "prompt": "Make a cinematic 16:9 video about a small spacecraft traveling through a colorful nebula. No dialogue, realistic science-fiction visuals.",
+      "labels": {
+        "category": "storytelling",
+        "subject": "small spacecraft in a nebula",
+        "action": "spacecraft travels slowly through a colorful nebula",
+        "setting": "fictional outer space",
+        "mood": "wonder-filled, mysterious",
+        "visual_style": "cinematic science-fiction",
+        "realism": "stylized",
+        "camera": ["wide_establishing", "tracking", "close_up"],
+        "lighting": ["dramatic", "low_key"],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 20,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {"order": 1, "purpose": "establish scale", "visual": "small spacecraft against a vast nebula"},
+          {"order": 2, "purpose": "follow journey", "visual": "camera tracks beside the spacecraft as it moves through glowing clouds"},
+          {"order": 3, "purpose": "end on a reveal", "visual": "spacecraft approaches a brighter region of the nebula"}
+        ],
+        "continuity_constraints": ["keep spacecraft design consistent", "maintain direction of travel", "treat the scene as fiction rather than factual space footage"],
+        "uncertain_fields": []
+      }
+    }
+  ]
+}
