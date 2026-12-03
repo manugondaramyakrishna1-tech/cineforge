@@ -1,5 +1,5 @@
 """FastAPI video API with persistent SQLite job history and optional GPU bridge."""
-import uuid, threading, sqlite3, json, time, os, secrets, logging
+import uuid, threading, sqlite3, json, time, os, secrets, logging, re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from fastapi import FastAPI, HTTPException, UploadFile, File, Header
@@ -236,7 +236,7 @@ def _ltx_retry_state():
     candidates=[]
     for item in jobs.values():
         settings=item.get("settings",{})
-        retry_at=settings.get("retry_at") if item.get("provider")=="ltx_zerogpu" else None
+        retry_at=settings.get("retry_at") if (item.get("provider") or settings.get("provider"))=="ltx_zerogpu" else None
         if retry_at:
             try:
                 when=datetime.fromisoformat(retry_at)
@@ -248,7 +248,7 @@ def _ltx_retry_state():
 
 
 def _quota_retry_seconds(error_text):
-    match=re.search(r"try again in\\s*([0-9]+):([0-9]{2}):([0-9]{2})",str(error_text),re.IGNORECASE)
+    match=re.search(r"try again in\s*([0-9]+):([0-9]{2}):([0-9]{2})",str(error_text),re.IGNORECASE)
     if not match: return None
     hours,minutes,seconds=(int(part) for part in match.groups())
     return hours*3600+minutes*60+seconds
