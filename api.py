@@ -12,6 +12,7 @@ from ltx_zerogpu import generate_ltx_video
 from wan22_zerogpu import generate_wan22_video
 from zhipu_video import generate_zhipu_video, configuration_status as zhipu_configuration_status
 from agnes_video import generate_agnes_video, configuration_status as agnes_configuration_status
+from model_pipeline import generate_video as generate_local_cogvideox_video, backend_status as local_video_backend_status
 from scene_video import generate_scene_video
 
 MODEL_ID = "Lightricks/LTX-2.5 (22B Distilled)"
@@ -334,6 +335,32 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
             except Exception as exc:
                 logger.exception("Google video generation failed; job_id=%s provider=%s", job_id, provider)
                 primary_error=str(exc)[:800]
+        elif provider == "local_cogvideox":
+            try:
+                runtime = local_video_backend_status()
+                if not runtime.get("cuda_available"):
+                    raise RuntimeError("Local CogVideoX requires a compatible CUDA GPU. This Render instance has no visible GPU; run CineForge on a GPU host before selecting this provider.")
+                j.update(status="running",progress=5,updated_at=stamp(),stage="Loading local CogVideoX-2B model"); save_job(j)
+                local_path = OUTPUT_DIR / (job_id + ".mp4")
+                def local_progress(step, total):
+                    total = max(1, int(total))
+                    percent = 5 + int(85 * max(0, min(int(step), total)) / total)
+                    report(percent, f"Local CogVideoX inference · step {step}/{total}")
+                generated_path = generate_local_cogvideox_video(
+                    prompt=prompt,
+                    output_path=str(local_path),
+                    model_id=os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b"),
+                    num_frames=int(j.get("settings", {}).get("num_frames", 25)),
+                    steps=int(j.get("settings", {}).get("inference_steps", 25)),
+                    guidance=float(j.get("settings", {}).get("guidance_scale", 6.0)),
+                    seed=int(j.get("settings", {}).get("seed", 42)),
+                    progress_callback=local_progress,
+                )
+                video_bytes=Path(generated_path).read_bytes()
+                j["settings"]["generation_mode"]="local_ai_video"
+            except Exception as exc:
+                logger.exception("Local CogVideoX generation failed; job_id=%s", job_id)
+                primary_error=str(exc)[:800]
         elif provider == "agnes_video_25_flash":
             try:
                 j.update(status="running",progress=5,updated_at=stamp(),stage="Submitting Agnes Video 2.5 Flash task"); save_job(j)
@@ -359,7 +386,7 @@ def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
         elif provider != "scene_fallback":
             raise RuntimeError("Unknown CineForge video provider.")
         # Do not disguise a failed AI text-to-video request as narrated scene output.
-        if video_bytes is None and provider in ("wan22_zerogpu", "ltx_zerogpu", "zhipu_cogvideox_flash", "agnes_video_25_flash"):
+        if video_bytes is None and provider in ("wan22_zerogpu", "ltx_zerogpu", "zhipu_cogvideox_flash", "agnes_video_25_flash", "local_cogvideox"):
             raise RuntimeError(primary_error or "The selected AI video provider did not return an MP4. No scene-renderer substitution was made.")
         if video_bytes is None and j.get("settings",{}).get("realistic_humans"):
             raise RuntimeError(primary_error or "Photorealistic human video requires a working AI video provider. The local scene renderer cannot create real human footage.")
@@ -556,15 +583,19 @@ def create_job(req:JobRequest):
             raise HTTPException(400,"Agnes Video 2.5 Flash supports durations from 4 to 12 seconds.")
         if req.resolution != "720p":
             raise HTTPException(400,"Agnes Video 2.5 Flash currently supports 720p only.")
-    if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","zhipu_cogvideox_flash","agnes_video_25_flash","scene_fallback"):
+    if provider == "local_cogvideox":
+        runtime = local_video_backend_status()
+        if not runtime.get("cuda_available"):
+            raise HTTPException(503, "Local CogVideoX is not available: this server has no compatible CUDA GPU. Deploy CineForge on a supported GPU host first.")
+    if provider not in ("wan22_zerogpu","ltx_zerogpu","google_gemini","zhipu_cogvideox_flash","agnes_video_25_flash","local_cogvideox","scene_fallback"):
         raise HTTPException(503,"Unsupported CineForge video provider.")
     duration=int(req.duration) if provider == "agnes_video_25_flash" else (min(float(req.duration),5.0) if provider in ("wan22_zerogpu","zhipu_cogvideox_flash") else (min(float(req.duration),1.0) if provider == "ltx_zerogpu" else int(req.duration)))
     now=stamp(); jid=str(uuid.uuid4())
-    provider_label={"wan22_zerogpu":"Wan 2.2 Remix · Hugging Face ZeroGPU (1–5 sec)","ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","zhipu_cogvideox_flash":"Zhipu CogVideoX-Flash · free-listed asynchronous video API","agnes_video_25_flash":"Agnes Video 2.5 Flash · 720P limited-time free promotion","scene_fallback":"CineForge Python scene renderer"}[provider]
+    provider_label={"wan22_zerogpu":"Wan 2.2 Remix · Hugging Face ZeroGPU (1–5 sec)","ltx_zerogpu":"Lightricks LTX-2.5 ZeroGPU · free-tier short test clip","google_gemini":"Google Gemini Omni with automatic scene fallback","zhipu_cogvideox_flash":"Zhipu CogVideoX-Flash · free-listed asynchronous video API","agnes_video_25_flash":"Agnes Video 2.5 Flash · 720P limited-time free promotion","local_cogvideox":"CineForge Local AI · CogVideoX-2B (CUDA required)","scene_fallback":"CineForge Python scene renderer"}[provider]
     j={"job_id":jid,"prompt":prompt,"provider":provider,"status":"queued","progress":0,"stage":"Queued for "+provider_label,"created_at":now,"updated_at":now,"error":None,"video_path":None,"settings":{"duration":duration,"requested_duration":req.duration,"aspect_ratio":req.aspect_ratio,"resolution":req.resolution,"provider":provider,"generation_mode":"pending",**req.settings}}
     with lock: jobs[jid]=j; save_job(j)
     threading.Thread(target=run_video_job,args=(jid,prompt,duration,req.aspect_ratio,req.resolution),daemon=True).start()
-    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":"FX-FeiHou/wan2.2-Remix" if provider=="wan22_zerogpu" else (MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else ("cogvideox-flash" if provider=="zhipu_cogvideox_flash" else ("agnes-video-2.5-flash" if provider=="agnes_video_25_flash" else "CineForge Python scene renderer")))),"effective_duration_seconds":duration}
+    return {"job_id":jid,"status":"queued","created_at":now,"provider":provider_label,"model":"FX-FeiHou/wan2.2-Remix" if provider=="wan22_zerogpu" else (MODEL_ID if provider=="ltx_zerogpu" else ("gemini-omni-1.2-flash" if provider=="google_gemini" else ("cogvideox-flash" if provider=="zhipu_cogvideox_flash" else ("agnes-video-2.5-flash" if provider=="agnes_video_25_flash" else (os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b") if provider=="local_cogvideox" else "CineForge Python scene renderer"))))),"effective_duration_seconds":duration}
 
 @app.get("/jobs/{job_id}")
 def get_job(job_id:str):
