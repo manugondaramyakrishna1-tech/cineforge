@@ -144,10 +144,10 @@ main>section.card select,main>section.card input[type=number]{background:#101010
 <button id="startColabGpu" type="button" disabled>Request Colab GPU runtime</button>
 <div id="colabRuntimeStatus" role="status" style="font-size:12px;color:#c5bdd6;margin-top:9px">No Colab runtime requested.</div>
 <button id="generateGpuScript" type="button">Generate manual GPU job script</button>
+<div id="gpuScriptStatus" role="status" aria-live="polite" style="font-size:12px;color:#c5bdd6;margin-top:10px">GPU script will be prepared privately by CineForge.</div>
 <a id="openColabGpu" href="https://colab.research.google.com/github/manugondaramyakrishna1-tech/cineforge/blob/main/notebooks/cineforge_free_gpu.ipynb" target="_blank" rel="noopener" style="display:block;text-align:center;padding:14px;border-radius:999px;background:#f1f1f1;color:#111;font-weight:800;text-decoration:none">Open GPU runtime ↗</a>
 <label for="gpuVideoImport" style="display:block;margin:16px 0 7px;font-size:11px;font-weight:700">IMPORT GENERATED MP4</label>
 <input id="gpuVideoImport" type="file" accept="video/mp4,.mp4" style="width:100%;padding:12px;border:1px solid #414141;border-radius:11px;background:#101010;color:#eee">
-<div id="gpuScriptStatus" role="status" aria-live="polite" style="font-size:12px;color:#c5bdd6;margin-top:10px">GPU script will be prepared privately by CineForge.</div>
 <div id="gpuJobCodeWrap" hidden style="margin-top:10px">
 <label for="gpuJobCode" style="font-size:11px;font-weight:700">PRIVATE COLAB JOB CODE</label>
 <input id="gpuJobCode" readonly aria-label="Private Colab job code" style="width:100%;padding:12px;border:1px solid #414141;border-radius:10px;background:#101010;color:#eee">
@@ -363,6 +363,7 @@ document.getElementById('assembleClips').onclick=async()=>{const b=document.getE
   if(!Number.isInteger(duration)||duration<1||duration>6){status.textContent='Choose a duration from 1 to 6 seconds.';return}
   button.disabled=true;button.textContent='Generating…';
   status.textContent='Preparing your private GPU job…';
+  status.scrollIntoView({behavior:'smooth',block:'nearest'});
   try{
    const format=document.getElementById('format').value;
    const aspect_ratio=format==='landscape'?'16:9':format==='square'?'1:1':'9:16';
