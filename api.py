@@ -416,8 +416,10 @@ def prompt_analysis(req: PromptAnalysisRequest):
                 "similarity_score": model_result["similarity_score"],
                 "confidence_band": model_result["confidence_band"],
                 "needs_review": model_result["needs_review"],
-                "is_neural_model": False
+                "is_neural_model": False,
+                "human_subject_detected": bool((model_result.get("human_realism") or {}).get("human_subject_detected"))
             }
+            result["human_realism"] = model_result.get("human_realism") or {}
         except Exception as model_exc:
             logger.warning("Local prompt classifier unavailable: %s", model_exc)
             result["model_analysis"] = {
@@ -446,6 +448,9 @@ def prompt_analysis(req: PromptAnalysisRequest):
             label_guidance.append("Suggested lighting: " + str(label_brief["lighting"]))
         if label_brief.get("continuity_constraints"):
             label_guidance.append("Continuity constraints: " + str(label_brief["continuity_constraints"]))
+        human_realism = (model_result or {}).get("human_realism") or {}
+        if human_realism.get("prompt_guidance"):
+            label_guidance.append(human_realism["prompt_guidance"])
         label_guidance_text = " ".join(label_guidance)
 
         # Convert the creator brief's own sequence into a production-ready
@@ -486,6 +491,8 @@ def prompt_analysis(req: PromptAnalysisRequest):
                 "continuity": result.get("continuity"),
                 "audio": result.get("audio_plan"),
                 "label_guidance": label_brief,
+                "human_realism": human_realism,
+                "human_realism_applied": bool(human_realism.get("human_subject_detected") and human_realism.get("prompt_guidance")),
                 "label_guidance_applied": bool(label_guidance),
                 "source": "CineForge creator brief + confidence-gated labelled-data guidance"
             }
