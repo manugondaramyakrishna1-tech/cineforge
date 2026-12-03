@@ -120,7 +120,7 @@ def health(): return {"status":"ok","service":"CineForge Video API"}
 @app.get("/runtime/diagnostics")
 def diagnostics():
     cfg=configuration_status()
-    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","local_cogvideox").strip().lower()
     verified_jobs=[]
     for job in jobs.values():
         if job.get("status") != "completed":
@@ -330,7 +330,7 @@ def _quota_retry_seconds(error_text):
 
 def run_video_job(job_id, prompt, duration, aspect_ratio, resolution):
     j=jobs[job_id]
-    provider=j.get("provider") or os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
+    provider=j.get("provider") or os.getenv("CINEFORGE_VIDEO_PROVIDER","local_cogvideox").strip().lower()
     def report(progress, stage):
         j.update(progress=progress,stage=stage,updated_at=stamp()); save_job(j)
     try:
@@ -601,7 +601,7 @@ def evaluate_human_realism_model():
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
     if not prompt: raise HTTPException(400,"Prompt is required")
-    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","wan22_zerogpu").strip().lower()
+    provider=os.getenv("CINEFORGE_VIDEO_PROVIDER","local_cogvideox").strip().lower()
     if provider=="ltx_zerogpu":
         retry_at,blocked_job_id=_ltx_retry_state()
         if retry_at:
