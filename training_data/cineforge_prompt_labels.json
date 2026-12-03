@@ -1,8 +1,8 @@
 {
   "dataset_name": "CineForge Prompt Understanding",
-  "dataset_version": "1.0.0",
+  "dataset_version": "1.1.0",
   "language": "en",
-  "purpose": "Supervised examples for extracting structured video briefs and scene plans from user prompts. These examples are starter data and have not been used to train or fine-tune a model.",
+  "purpose": "Expanded supervised examples for structured video-brief retrieval, including live-action human presenters, interviews, demonstrations, street documentary and portrait scenes. Examples are reference data and have not been used to train or fine-tune a neural model.",
   "label_schema": {
     "category": [
       "education",
@@ -644,6 +644,307 @@
           "keep spacecraft design consistent",
           "maintain direction of travel",
           "treat the scene as fiction rather than factual space footage"
+        ],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-human-001",
+      "prompt": "Create a photorealistic vertical video of an adult presenter explaining a simple science topic directly to camera in a bright modern studio. Natural expressions, subtle hand gestures, English narration and subtitles.",
+      "labels": {
+        "category": "education",
+        "subject": "adult presenter explaining a science topic",
+        "action": "speak directly to camera with measured natural gestures",
+        "setting": "bright modern studio",
+        "mood": "friendly, confident, informative",
+        "visual_style": "live-action presenter-led educational video",
+        "realism": "photorealistic",
+        "camera": [
+          "medium_shot",
+          "close_up"
+        ],
+        "lighting": [
+          "studio_soft",
+          "natural_daylight"
+        ],
+        "narration_language": "English",
+        "subtitle_mode": "on",
+        "duration_seconds": 20,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {
+            "order": 1,
+            "purpose": "introduce presenter",
+            "visual": "stable medium shot of presenter looking into camera"
+          },
+          {
+            "order": 2,
+            "purpose": "explain key idea",
+            "visual": "natural facial expressions and restrained hand gestures"
+          },
+          {
+            "order": 3,
+            "purpose": "close explanation",
+            "visual": "presenter finishes thought and holds eye contact"
+          }
+        ],
+        "continuity_constraints": [
+          "preserve same face, hairstyle and clothing in every shot",
+          "natural mouth movement aligned with speech",
+          "realistic hands and gestures",
+          "no extra people or on-screen text beyond requested subtitles"
+        ],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-human-002",
+      "prompt": "A realistic documentary interview with an adult craftsperson in their workshop, answering questions naturally while demonstrating a handmade object. Soft window light, close-up details and authentic expressions.",
+      "labels": {
+        "category": "storytelling",
+        "subject": "adult craftsperson being interviewed",
+        "action": "answer questions and demonstrate a handmade object",
+        "setting": "working craft workshop",
+        "mood": "authentic, calm, thoughtful",
+        "visual_style": "observational live-action documentary interview",
+        "realism": "documentary",
+        "camera": [
+          "medium_shot",
+          "close_up",
+          "mixed"
+        ],
+        "lighting": [
+          "natural_daylight"
+        ],
+        "narration_language": "unspecified",
+        "subtitle_mode": "unspecified",
+        "duration_seconds": 30,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {
+            "order": 1,
+            "purpose": "establish interview",
+            "visual": "medium shot of craftsperson in workshop"
+          },
+          {
+            "order": 2,
+            "purpose": "show demonstration",
+            "visual": "hands carefully handling the object"
+          },
+          {
+            "order": 3,
+            "purpose": "capture response",
+            "visual": "natural close-up as craftsperson continues speaking"
+          }
+        ],
+        "continuity_constraints": [
+          "same interview subject and clothing throughout",
+          "hands must interact plausibly with the object",
+          "keep workshop layout and lighting consistent"
+        ],
+        "uncertain_fields": [
+          "narration_language",
+          "subtitle_mode"
+        ]
+      }
+    },
+    {
+      "id": "cf-human-003",
+      "prompt": "Show a photorealistic adult chef presenting a recipe in a home kitchen, speaking to camera and demonstrating each step with natural hand movements. Warm daylight, overhead ingredient shots, Telugu voiceover and subtitles.",
+      "labels": {
+        "category": "cooking",
+        "subject": "adult chef presenting a recipe",
+        "action": "speak to camera and demonstrate recipe steps",
+        "setting": "warm, tidy home kitchen",
+        "mood": "welcoming, practical",
+        "visual_style": "live-action cooking presenter video",
+        "realism": "photorealistic",
+        "camera": [
+          "medium_shot",
+          "overhead",
+          "close_up"
+        ],
+        "lighting": [
+          "natural_daylight",
+          "studio_soft"
+        ],
+        "narration_language": "Telugu",
+        "subtitle_mode": "on",
+        "duration_seconds": 30,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {
+            "order": 1,
+            "purpose": "introduce presenter and ingredients",
+            "visual": "chef in medium shot beside neatly arranged ingredients"
+          },
+          {
+            "order": 2,
+            "purpose": "demonstrate preparation",
+            "visual": "overhead and close-up views of hands preparing ingredients"
+          },
+          {
+            "order": 3,
+            "purpose": "present finished dish",
+            "visual": "chef presents the finished dish to camera"
+          }
+        ],
+        "continuity_constraints": [
+          "preserve chef identity, hairstyle and clothing",
+          "maintain consistent kitchen layout",
+          "show plausible hand-object interaction",
+          "keep recipe steps in logical order"
+        ],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-human-004",
+      "prompt": "Create a realistic corporate introduction video featuring an adult professional speaking directly to camera in a contemporary office. Natural posture, subtle expressions, clean medium framing and soft balanced lighting.",
+      "labels": {
+        "category": "advertisement",
+        "subject": "adult professional introducing a service",
+        "action": "deliver a direct-to-camera introduction",
+        "setting": "contemporary office",
+        "mood": "professional, clear, approachable",
+        "visual_style": "live-action corporate presenter film",
+        "realism": "photorealistic",
+        "camera": [
+          "medium_shot",
+          "close_up"
+        ],
+        "lighting": [
+          "studio_soft",
+          "natural_daylight"
+        ],
+        "narration_language": "unspecified",
+        "subtitle_mode": "unspecified",
+        "duration_seconds": 20,
+        "aspect_ratio": "16:9",
+        "scenes": [
+          {
+            "order": 1,
+            "purpose": "establish professional setting",
+            "visual": "medium shot with office background"
+          },
+          {
+            "order": 2,
+            "purpose": "deliver introduction",
+            "visual": "professional speaks calmly to camera"
+          },
+          {
+            "order": 3,
+            "purpose": "finish presentation",
+            "visual": "steady closing shot with natural expression"
+          }
+        ],
+        "continuity_constraints": [
+          "same person and outfit across shots",
+          "natural lip and facial movement",
+          "no invented logos, text or service claims"
+        ],
+        "uncertain_fields": [
+          "narration_language",
+          "subtitle_mode"
+        ]
+      }
+    },
+    {
+      "id": "cf-human-005",
+      "prompt": "A photorealistic street documentary sequence following an adult person walking through a busy city market, greeting a vendor and browsing stalls. Natural walking pace, realistic crowd movement and late-afternoon daylight.",
+      "labels": {
+        "category": "travel",
+        "subject": "adult visitor exploring a city market",
+        "action": "walk through market, greet a vendor and browse stalls",
+        "setting": "busy outdoor city market",
+        "mood": "lively, curious, authentic",
+        "visual_style": "live-action street documentary",
+        "realism": "documentary",
+        "camera": [
+          "wide_establishing",
+          "tracking",
+          "medium_shot",
+          "close_up"
+        ],
+        "lighting": [
+          "natural_daylight",
+          "golden_hour"
+        ],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 20,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {
+            "order": 1,
+            "purpose": "establish market",
+            "visual": "wide view of active market stalls and pedestrians"
+          },
+          {
+            "order": 2,
+            "purpose": "follow visitor",
+            "visual": "stable tracking view as visitor walks naturally"
+          },
+          {
+            "order": 3,
+            "purpose": "show interaction",
+            "visual": "brief natural greeting with vendor"
+          }
+        ],
+        "continuity_constraints": [
+          "preserve visitor identity and clothing",
+          "walking motion must show natural weight and foot contact",
+          "crowd movement remains physically plausible",
+          "avoid duplicated or distorted people"
+        ],
+        "uncertain_fields": []
+      }
+    },
+    {
+      "id": "cf-human-006",
+      "prompt": "Create a photorealistic close-up portrait video of an adult person listening, reacting with subtle natural expressions, then smiling gently. Soft window light, realistic skin texture, stable camera and no dialogue.",
+      "labels": {
+        "category": "storytelling",
+        "subject": "adult person in a quiet portrait moment",
+        "action": "listen and react with subtle expressions before a gentle smile",
+        "setting": "quiet interior beside a window",
+        "mood": "warm, reflective, calm",
+        "visual_style": "live-action cinematic portrait",
+        "realism": "photorealistic",
+        "camera": [
+          "close_up",
+          "static"
+        ],
+        "lighting": [
+          "natural_daylight",
+          "studio_soft"
+        ],
+        "narration_language": "none",
+        "subtitle_mode": "off",
+        "duration_seconds": 10,
+        "aspect_ratio": "9:16",
+        "scenes": [
+          {
+            "order": 1,
+            "purpose": "establish portrait",
+            "visual": "stable close-up with relaxed neutral expression"
+          },
+          {
+            "order": 2,
+            "purpose": "show reaction",
+            "visual": "subtle eye and facial movement"
+          },
+          {
+            "order": 3,
+            "purpose": "finish moment",
+            "visual": "gentle natural smile held briefly"
+          }
+        ],
+        "continuity_constraints": [
+          "preserve facial identity and natural facial proportions",
+          "avoid exaggerated expressions or beauty filters",
+          "maintain realistic eye movement and skin texture",
+          "no face morphing or flicker"
         ],
         "uncertain_fields": []
       }
