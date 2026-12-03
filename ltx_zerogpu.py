@@ -6,6 +6,7 @@ are best-effort; successful submission is not proof of successful generation.
 import json
 import random
 import time
+import re
 from urllib.parse import quote, urljoin, urlparse
 
 import requests
