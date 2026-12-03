@@ -526,6 +526,20 @@ def evaluate_prompt_model():
         raise HTTPException(500, f"Model evaluation failed: {str(exc)[:300]}")
 
 
+@app.post("/model/evaluate-human-realism")
+def evaluate_human_realism_model():
+    """Run text-only human-subject detection and guidance contract checks."""
+    try:
+        from training_data.evaluate_human_realism import evaluate
+        report = evaluate()
+        report["model"] = "CineForge human-realism prompt guidance"
+        report["evaluation_scope"] = "text detection and guidance structure only"
+        return report
+    except Exception as exc:
+        logger.exception("CineForge human-realism evaluation failed")
+        raise HTTPException(500, f"Human-realism evaluation failed: {str(exc)[:300]}")
+
+
 @app.post("/jobs",status_code=202)
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
