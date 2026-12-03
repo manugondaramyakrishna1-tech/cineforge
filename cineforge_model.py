@@ -136,7 +136,9 @@ def build_human_realism_guidance(prompt: str) -> dict[str, Any]:
         lower,
     ))
     detected = (not explicitly_excludes_people) and any(
-        re.search(r"\b" + re.escape(cue) + r"\b", lower) for cue in HUMAN_CUES
+        (re.search(r"\b" + re.escape(cue) + r"\b", lower) if cue.isascii()
+         else cue in lower)
+        for cue in HUMAN_CUES
     )
     if not detected:
         return {"human_subject_detected": False, "profile": "not_applicable", "prompt_guidance": ""}
