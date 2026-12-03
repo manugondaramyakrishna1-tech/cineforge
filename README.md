@@ -81,3 +81,5 @@ The GPU image sets:
 - `CINEFORGE_MODEL_ID=THUDM/CogVideoX-2b`
 
 No Agnes key is needed for this local path. If you later return the API to Render Free, remove the local provider setting there; the service cannot perform CUDA inference.
+
+The API defaults to `CINEFORGE_VIDEO_PROVIDER=local_cogvideox` when the variable is unset. Agnes is an optional, manually selected provider: set `CINEFORGE_VIDEO_PROVIDER=agnes_video_25_flash` and configure `AGNES_API_KEY` only when you intentionally want to use it. CineForge does not automatically switch from local CogVideoX to Agnes or another provider when local generation fails; it returns the local GPU/model error instead.
