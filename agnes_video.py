@@ -66,7 +66,13 @@ def generate_agnes_video(prompt, duration=5, aspect_ratio="16:9", resolution="72
     }
 
     response = None
-    for attempt in range(3):
+    submitted = None
+    # Agnes may reject admission with a video_queue_full JSON envelope. This is
+    # a transient capacity response and no video task is created, so retry it
+    # serially with a bounded wait rather than failing after the first response.
+    max_submit_attempts = 15
+    retry_delay_seconds = 20
+    for attempt in range(max_submit_attempts):
         try:
             response = requests.post(
                 f"{_api_root()}/videos",
@@ -74,24 +80,72 @@ def generate_agnes_video(prompt, duration=5, aspect_ratio="16:9", resolution="72
                 json=payload,
                 timeout=(15, 90),
             )
-            if response.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                logger.warning("Agnes task submission transient HTTP %s: %s", response.status_code, response.text[:300])
-                time.sleep(10 * (attempt + 1))
-                continue
-            response.raise_for_status()
-            break
         except requests.RequestException as exc:
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            if attempt < 2 and (status_code is None or status_code in (429, 500, 502, 503, 504)):
-                time.sleep(10 * (attempt + 1))
-                continue
-            detail = getattr(getattr(exc, "response", None), "text", "") or str(exc)
-            raise RuntimeError(f"Agnes video task submission failed: {detail[:500]}") from exc
+            # A timeout with no HTTP response is ambiguous: the provider may
+            # have accepted the task. Do not resubmit and risk duplicate videos.
+            if status_code is None:
+                raise RuntimeError(
+                    "Agnes submission outcome is unknown because the connection ended before an HTTP response. "
+                    "Check provider task history before retrying to avoid duplicate generation."
+                ) from exc
+            if status_code not in (429, 500, 502, 503, 504) or attempt == max_submit_attempts - 1:
+                detail = getattr(getattr(exc, "response", None), "text", "") or str(exc)
+                raise RuntimeError(f"Agnes video task submission failed: {detail[:500]}") from exc
+            logger.warning(
+                "Agnes temporary HTTP %s on submit (attempt %s/%s); retrying in %ss",
+                status_code, attempt + 1, max_submit_attempts, retry_delay_seconds,
+            )
+            if progress_callback:
+                progress_callback(8, f"Agnes is busy; retrying queue admission ({attempt + 1}/{max_submit_attempts})")
+            time.sleep(retry_delay_seconds)
+            continue
 
-    try:
-        submitted = response.json()
-    except (ValueError, AttributeError) as exc:
-        raise RuntimeError("Agnes returned an unreadable task-submission response.") from exc
+        try:
+            submitted = response.json()
+        except (ValueError, AttributeError):
+            submitted = None
+
+        error_code = str((submitted or {}).get("code") or "").lower()
+        if error_code == "video_queue_full":
+            detail = (submitted or {}).get("message") or response.text[:300]
+            if attempt == max_submit_attempts - 1:
+                raise RuntimeError(
+                    f"Agnes video queue remained full after {max_submit_attempts} attempts "
+                    f"({max_submit_attempts * retry_delay_seconds // 60} minutes): {detail}"
+                )
+            logger.warning(
+                "Agnes queue full (attempt %s/%s): %s",
+                attempt + 1, max_submit_attempts, str(detail)[:300],
+            )
+            if progress_callback:
+                progress_callback(8, f"Agnes video queue is full; retrying ({attempt + 1}/{max_submit_attempts})")
+            time.sleep(retry_delay_seconds)
+            continue
+
+        if response.status_code in (429, 500, 502, 503, 504):
+            if attempt == max_submit_attempts - 1:
+                raise RuntimeError(f"Agnes video task submission failed after retries: {response.text[:500]}")
+            logger.warning(
+                "Agnes transient HTTP %s on submit (attempt %s/%s): %s",
+                response.status_code, attempt + 1, max_submit_attempts, response.text[:300],
+            )
+            if progress_callback:
+                progress_callback(8, f"Agnes is temporarily unavailable; retrying ({attempt + 1}/{max_submit_attempts})")
+            time.sleep(retry_delay_seconds)
+            continue
+
+        try:
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise RuntimeError(f"Agnes video task submission failed: {response.text[:500]}") from exc
+
+        if submitted is None:
+            raise RuntimeError("Agnes returned an unreadable task-submission response.")
+        break
+
+    if not isinstance(submitted, dict):
+        raise RuntimeError("Agnes did not return a valid task-submission object.")
 
     video_id = submitted.get("video_id") or submitted.get("id") or submitted.get("task_id")
     if not video_id:
