@@ -137,10 +137,12 @@ main>section.card select,main>section.card input[type=number]{background:#101010
 <div style="font-size:10px;letter-spacing:1.5px;color:#c5aaff;font-weight:800">CINEFORGE GPU STUDIO</div>
 <h2 style="margin:7px 0;font-size:21px">Free GPU video test</h2>
 <p style="font-size:12px;color:#aaa4bb;line-height:1.55">Try CineForge CogVideoX-2B on a temporary Google Colab GPU session. Colab opens separately; free GPU access is not guaranteed and sessions can end. This is a manual test, not a permanent app backend.</p>
-<a id="openColabGpu" href="https://colab.research.google.com/github/manugondaramyakrishna1-tech/cineforge/blob/main/notebooks/cineforge_free_gpu.ipynb" target="_blank" rel="noopener" style="display:block;text-align:center;padding:14px;border-radius:999px;background:#f1f1f1;color:#111;font-weight:800;text-decoration:none">Open CineForge GPU notebook ↗</a>
+<button id="generateGpuScript" type="button">Generate GPU script</button>
+<a id="openColabGpu" href="https://colab.research.google.com/github/manugondaramyakrishna1-tech/cineforge/blob/main/notebooks/cineforge_free_gpu.ipynb" target="_blank" rel="noopener" style="display:block;text-align:center;padding:14px;border-radius:999px;background:#f1f1f1;color:#111;font-weight:800;text-decoration:none">Open GPU runtime ↗</a>
 <label for="gpuVideoImport" style="display:block;margin:16px 0 7px;font-size:11px;font-weight:700">IMPORT GENERATED MP4</label>
 <input id="gpuVideoImport" type="file" accept="video/mp4,.mp4" style="width:100%;padding:12px;border:1px solid #414141;border-radius:11px;background:#101010;color:#eee">
-<div id="gpuImportStatus" role="status" style="font-size:11px;color:#aaa;margin-top:9px">After generating in Colab, download the MP4 and import it here to preview it in CineForge.</div>
+<div id="gpuScriptStatus" role="status" aria-live="polite" style="font-size:12px;color:#c5bdd6;margin-top:10px">GPU script will be prepared privately by CineForge.</div>
+<div id="gpuImportStatus" role="status" style="font-size:11px;color:#aaa;margin-top:9px">After running the GPU notebook, import the MP4 here to preview it in CineForge.</div>
 <video id="gpuImportedPreview" controls playsinline hidden style="width:100%;max-height:55vh;margin-top:12px;background:#000;border-radius:12px"></video>
 <a id="gpuImportedDownload" hidden download="cineforge-colab-video.mp4" style="display:block;margin-top:10px;color:#c5aaff">Save imported MP4</a>
 </section>
@@ -335,6 +337,36 @@ document.getElementById('assembleClips').onclick=async()=>{const b=document.getE
    video.scrollIntoView({behavior:'smooth',block:'center'});
  });
  window.addEventListener('beforeunload',()=>{if(previousUrl)URL.revokeObjectURL(previousUrl)});
+})();
+</script>
+
+<script>
+(()=>{
+ const button=document.getElementById('generateGpuScript');
+ const status=document.getElementById('gpuScriptStatus');
+ if(!button||!status)return;
+ button.addEventListener('click',async()=>{
+  const prompt=document.getElementById('prompt').value.trim();
+  const duration=Number(document.getElementById('duration').value);
+  if(prompt.length<3){status.textContent='Enter a video prompt first.';return}
+  if(!Number.isInteger(duration)||duration<1||duration>6){status.textContent='Choose a duration from 1 to 6 seconds.';return}
+  button.disabled=true;button.textContent='Generating…';
+  status.textContent='Generating the GPU script privately on the CineForge backend…';
+  try{
+   const format=document.getElementById('format').value;
+   const aspect_ratio=format==='landscape'?'16:9':format==='square'?'1:1':'9:16';
+   const response=await fetch('/gpu-studio/prepare',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,duration,aspect_ratio})});
+   const raw=await response.text();let result={};try{result=raw?JSON.parse(raw):{}}catch{throw new Error('Backend returned an invalid response.')}
+   if(!response.ok)throw new Error(result.detail||'Script generation failed.');
+   if(!result.generated)throw new Error('Backend did not confirm script generation.');
+   status.textContent=result.execution_ready_on_this_server?'GPU script generated successfully.':'GPU script generated successfully. This server has no CUDA GPU; open the GPU runtime to execute it.';
+   button.textContent='Script generated ✓';
+   window.cineforgeGpuScriptId=result.script_id;
+  }catch(error){
+   status.textContent='Could not generate GPU script: '+error.message;
+   button.textContent='Retry GPU script';
+  }finally{button.disabled=false}
+ });
 })();
 </script>
 </body></html>
