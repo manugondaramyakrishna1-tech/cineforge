@@ -125,13 +125,19 @@ def _explicit_overrides(prompt: str, labels: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-HUMAN_CUES = ("person", "people", "human", "man", "woman", "presenter", "host", "teacher", "doctor", "chef", "farmer", "student", "child", "adult", "actor", "character", "face", "portrait", "talking", "speaking", "walking", "running", "dancing", "interview")
+HUMAN_CUES = ("person", "people", "human", "man", "woman", "presenter", "host", "teacher", "doctor", "chef", "farmer", "student", "child", "adult", "actor", "character", "face", "portrait", "talking", "speaking", "walking", "running", "dancing", "interview", "మనిషి", "వ్యక్తి", "మహిళ", "పురుషుడు", "ప్రెజెంటర్", "ఉపాధ్యాయుడు", "వైద్యుడు")
 
 
 def build_human_realism_guidance(prompt: str) -> dict[str, Any]:
     """Build prompt-grounded live-action human constraints; this does not generate video."""
     lower = prompt.lower()
-    detected = any(re.search(r"\b" + re.escape(cue) + r"\b", lower) for cue in HUMAN_CUES)
+    explicitly_excludes_people = bool(re.search(
+        r"\b(?:no|without)\s+(?:any\s+)?(?:people|persons?|humans?|men|women|characters?)\b",
+        lower,
+    ))
+    detected = (not explicitly_excludes_people) and any(
+        re.search(r"\b" + re.escape(cue) + r"\b", lower) for cue in HUMAN_CUES
+    )
     if not detected:
         return {"human_subject_detected": False, "profile": "not_applicable", "prompt_guidance": ""}
     guidance = (
