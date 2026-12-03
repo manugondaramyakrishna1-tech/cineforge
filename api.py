@@ -136,6 +136,29 @@ def diagnostics():
         except OSError:
             continue
     generation_verified=bool(verified_jobs)
+    if provider == "local_cogvideox":
+        runtime = local_video_backend_status()
+        return {
+            "backend": "cineforge_local_cogvideox",
+            "provider": "CineForge local CogVideoX-2B",
+            "model_id": os.getenv("CINEFORGE_MODEL_ID", "THUDM/CogVideoX-2b"),
+            "endpoint_configured": False,
+            "configuration_complete": bool(runtime.get("cuda_available")),
+            "generation_ready": bool(runtime.get("cuda_available")),
+            "generation_verified": generation_verified,
+            "cuda_available": bool(runtime.get("cuda_available")),
+            "runtime_mode": "self_hosted_cuda",
+            "scene_fallback_available": False,
+            "bridge_is_optional": True,
+            "bridge_worker_required": False,
+            "checks": {
+                "api": "online",
+                "cuda": "available" if runtime.get("cuda_available") else "not_available",
+                "model_runtime": "load_on_first_request",
+                "real_video_generation": "verified" if generation_verified else "not_yet_verified",
+            },
+            "hint": runtime.get("hint") or "Local CogVideoX requires a compatible CUDA GPU on the same CineForge server.",
+        }
     if provider == "scene_fallback":
         return {
             "backend":"cineforge_local_narrated_scene_renderer",
