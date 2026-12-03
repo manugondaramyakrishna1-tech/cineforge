@@ -88,62 +88,107 @@ def enhance_scene_prompts(scenes, style="cinematic"):
 
 
 
-def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 8, aspect_ratio: str = "9:16", narration_language: str = "en"):
-    """Explain the user's prompt without changing its topic or inventing unsupported details.
 
-    This is transparent local text analysis, not an external LLM call.
-    """
+def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 5, aspect_ratio: str = "9:16", narration_language: str = "en"):
+    """Build a detailed, transparent interpretation of a video prompt using local rules only."""
     import re
     raw = (raw_prompt or "").strip()
     if len(raw) < 3:
         raise ValueError("Enter a prompt with at least 3 characters.")
 
-    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", raw) if part.strip()]
-    first_sentence = sentences[0] if sentences else raw
     lower = raw.lower()
-
     language_names = {
         "te": "Telugu", "hi": "Hindi", "en": "English", "ta": "Tamil",
         "kn": "Kannada", "ml": "Malayalam", "bn": "Bengali", "gu": "Gujarati",
         "mr": "Marathi", "pa": "Punjabi", "ur": "Urdu"
     }
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw) if s.strip()]
+    subject = "the main subject described in your prompt"
+    action = "the action described in your prompt"
+    action_verbs = (
+        "explains", "walks", "runs", "cooks", "prepares", "explores", "visits",
+        "shows", "teaches", "introduces", "discovers", "talks", "speaks",
+        "presents", "dances", "sings", "builds", "demonstrates", "drives",
+        "rides", "opens", "creates", "examines", "looks", "smiles", "moves"
+    )
+    verb_pattern = "|".join(re.escape(v) for v in sorted(action_verbs, key=len, reverse=True))
+    subject_match = re.search(
+        rf"\b(?:a|an|the)\s+([\w'-]+(?:\s+[\w'-]+){{0,3}}?)\s+({verb_pattern})\b",
+        raw, re.I
+    )
+    if subject_match:
+        subject = subject_match.group(1).strip()
+        action = subject_match.group(2).lower()
+    else:
+        # Preserve an explicit named subject or noun phrase when a verb match is absent.
+        first = sentences[0] if sentences else raw
+        subject = first[:100].rstrip(" ,.")
+
+    def extract_after(markers, fallback):
+        for marker in markers:
+            match = re.search(r"\b" + re.escape(marker) + r"\b\s+([^,.!?;]+)", raw, re.I)
+            if match:
+                value = match.group(1).strip()
+                if value:
+                    return value[:160]
+        return fallback
+
+    setting = extract_after(
+        ["inside", "outside", "at", "near", "within", "around", "on", "in"],
+        "No exact location is named; keep the background faithful to the prompt."
+    )
+    time_of_day = next((x for x in ("sunrise", "morning", "noon", "afternoon", "sunset", "dusk", "night", "midnight")
+                        if re.search(r"\b" + x + r"\b", lower)), "not specified")
+    weather = next((x for x in ("rainy", "raining", "foggy", "misty", "snowy", "windy", "sunny", "cloudy", "stormy")
+                    if re.search(r"\b" + x + r"\b", lower)), "not specified")
+    mood_terms = ("peaceful", "calm", "dramatic", "joyful", "tense", "mysterious", "romantic", "energetic", "inspiring", "emotional")
+    mood = next((x for x in mood_terms if re.search(r"\b" + x + r"\b", lower)), "not specified")
+    camera_terms = ("close-up", "close up", "wide shot", "aerial", "drone", "tracking shot", "pan", "tilt", "zoom", "handheld", "static camera", "over-the-shoulder")
+    camera = next((x for x in camera_terms if x in lower), "not specified; use a stable, purposeful cinematic view")
+    lighting_terms = ("golden hour", "soft light", "backlit", "low-key lighting", "bright lighting", "natural light", "neon lighting", "studio lighting")
+    lighting = next((x for x in lighting_terms if x in lower), "not specified; use lighting that fits the stated environment")
     mentioned_language = next((name for code, name in language_names.items()
         if re.search(r"\b" + re.escape(name.lower()) + r"\b", lower)), None)
-    speech_terms = ("speaks", "speaking", "explains", "says", "talks", "narrates", "interviews", "speaking to camera")
-    has_speech = any(term in lower for term in speech_terms) or any(x in lower for x in ("dialogue", "voiceover", "voice over", "narration"))
-    language = mentioned_language or (language_names.get(narration_language, "the selected narration language") if has_speech else "not specified in the prompt")
-
-    setting_markers = (" in ", " at ", " near ", " inside ", " outside ", " on ")
-    setting = "No specific location is stated; the video should use only the setting implied by the prompt."
-    for marker in setting_markers:
-        pos = lower.find(marker)
-        if pos >= 0:
-            tail = raw[pos + len(marker):].split(",")[0].split(".")[0].strip()
-            if tail:
-                setting = tail[:140]
-                break
-
-    action_words = ("explains", "walks", "runs", "cooks", "prepares", "explores", "visits", "shows", "teaches", "introduces", "discovers", "talks", "speaks", "presents", "dances", "sings", "builds", "demonstrates")
-    action = next((word for word in action_words if re.search(r"\b" + word + r"\b", lower)), "the action described in the prompt")
-    subject = "the main subject described in your prompt"
-    subject_match = re.search(r"\b(a|an|the)\s+([\w-]+(?:\s+[\w-]+){0,2})\s+(?:explains|walks|runs|cooks|prepares|explores|visits|shows|teaches|introduces|discovers|talks|speaks|presents|dances|sings|builds|demonstrates)\b", raw, re.I)
-    if subject_match:
-        subject = subject_match.group(2).strip()
-
+    speech_terms = ("speaks", "speaking", "explains", "says", "talks", "narrates", "interviews", "voiceover", "voice over", "narration", "dialogue")
+    has_speech = any(term in lower for term in speech_terms)
+    language = mentioned_language or (language_names.get(narration_language, "selected language") if has_speech else "not requested")
     style_text = {
-        "cinematic": "cinematic framing and controlled camera movement",
-        "dream": "a soft, dreamlike visual mood",
-        "neon": "a neon-lit visual mood with strong contrast",
-        "minimal": "a clean, minimal visual composition"
-    }.get(style, "a visual style guided by the prompt")
+        "cinematic": "cinematic framing, natural depth and controlled camera movement",
+        "dream": "soft, dreamlike visual treatment",
+        "neon": "neon-lit atmosphere and strong contrast",
+        "minimal": "clean, minimal visual composition",
+        "documentary": "observational documentary treatment",
+        "anime": "stylized anime visual treatment"
+    }.get((style or "cinematic").lower(), "a visual treatment guided by the prompt")
     ratio_label = {"9:16": "vertical portrait", "16:9": "horizontal landscape", "1:1": "square"}.get(aspect_ratio, aspect_ratio)
+    seconds = max(1, min(15, int(duration)))
 
+    # Only claim details the prompt contains; other choices are explicitly marked unspecified.
+    details = [
+        ("Subject", subject),
+        ("Main action", action),
+        ("Location", setting),
+        ("Time of day", time_of_day),
+        ("Weather", weather),
+        ("Mood", mood),
+        ("Camera direction", camera),
+        ("Lighting", lighting),
+        ("Speech", f"{language} speech/narration requested" if has_speech else "No speech explicitly requested"),
+        ("Visual style", style_text),
+        ("Format", ratio_label),
+        ("Length", f"{seconds} seconds")
+    ]
     explanation = (
-        f"I understand your idea as: {first_sentence} "
-        f"The main subject is {subject}. The central action is {action}. "
-        f"Setting: {setting} "
-        f"Visual treatment: {style_text}. The output is planned as a {ratio_label} video of about {int(duration)} seconds. "
-        f"{'Speech or narration is indicated; the selected language is ' + language + '.' if has_speech else 'The prompt does not explicitly request spoken dialogue; narration is not assumed.'}"
+        f"Here is the video brief I understood from your prompt.\n\n"
+        f"STORY: The video should focus on {subject} and show {action}. "
+        f"The setting is {setting}. The requested atmosphere is {mood}; "
+        f"time of day: {time_of_day}; weather: {weather}.\n\n"
+        f"VISUAL DIRECTION: Use {style_text}. Camera direction: {camera}. "
+        f"Lighting: {lighting}. Keep the main subject recognisable and the environment consistent "
+        f"throughout the clip. Use natural, physically believable movement and a clear focal point.\n\n"
+        f"AUDIO: {'Include spoken delivery in ' + language + ' and match it to the requested speaking action.' if has_speech else 'The prompt does not request dialogue or narration, so do not assume spoken audio.'}\n\n"
+        f"OUTPUT: Create one coherent {ratio_label} video, approximately {seconds} seconds long. "
+        f"Do not add unrelated characters, locations, events, captions or objects that were not requested."
     )
     return {
         "explanation": explanation,
@@ -152,10 +197,11 @@ def analyze_prompt(raw_prompt: str, style: str = "cinematic", duration: int = 8,
         "setting": setting,
         "language": language,
         "speech_requested": has_speech,
-        "style": style,
+        "style": style_text,
         "format": ratio_label,
-        "duration_seconds": int(duration),
+        "duration_seconds": seconds,
+        "details": [{"label": label, "value": value} for label, value in details],
         "source_prompt": raw,
-        "analysis_mode": "local_prompt_analysis_no_external_llm",
-        "note": "This explanation is derived from the words you entered. Details not stated in the prompt are left unspecified."
+        "analysis_mode": "local_rule_based_prompt_interpretation",
+        "note": "Detailed local prompt interpretation, not an LLM. Unspecified details are labelled rather than invented."
     }
