@@ -137,19 +137,32 @@ def prepare_gpu_script(req: GpuScriptRequest):
         api_base = os.getenv("CINEFORGE_PUBLIC_URL", "https://cineforge-semj.onrender.com").rstrip("/")
         script = (
             '"""Private CineForge CogVideoX execution script."""\\n'
-            'import requests\\n'
+            'import requests, threading\\n'
             'from free_gpu_notebook import initialize, generate\\n'
             f'API_BASE = {json.dumps(api_base)}\\n'
             f'JOB_CODE = {json.dumps(token)}\\n'
             f'PROMPT = {prompt_literal}\\n'
             f'FRAMES = {8 * req.duration + 1}\\n'
             f'OUTPUT_FILE = "cineforge-{script_id}.mp4"\\n'
-            'pipeline = initialize()\\n'
-            'video_path = generate(pipeline, PROMPT, filename=OUTPUT_FILE, frames=FRAMES, steps=25, seed=42)\\n'
-            'with open(video_path, "rb") as video_file:\\n'
-            '    upload = requests.post(f"{API_BASE}/gpu-studio/result/{JOB_CODE}", files={"video": (OUTPUT_FILE, video_file, "video/mp4")}, timeout=900)\\n'
-            'upload.raise_for_status()\\n'
-            'print("CineForge video delivered to the app.")\\n'
+            '_stop = threading.Event()\\n'
+            'def _heartbeat():\\n'
+            '    while not _stop.wait(45):\\n'
+            '        try: requests.post(f"{API_BASE}/gpu-studio/heartbeat/{JOB_CODE}", timeout=20)\\n'
+            '        except requests.RequestException: pass\\n'
+            '_thread = threading.Thread(target=_heartbeat, daemon=True); _thread.start()\\n'
+            'try:\\n'
+            '    pipeline = initialize()\\n'
+            '    video_path = generate(pipeline, PROMPT, filename=OUTPUT_FILE, frames=FRAMES, steps=25, seed=42)\\n'
+            '    with open(video_path, "rb") as video_file:\\n'
+            '        upload = requests.post(f"{API_BASE}/gpu-studio/result/{JOB_CODE}", files={"video": (OUTPUT_FILE, video_file, "video/mp4")}, timeout=900)\\n'
+            '    upload.raise_for_status()\\n'
+            '    print("CineForge video delivered to the app.")\\n'
+            'except Exception as exc:\\n'
+            '    try: requests.post(f"{API_BASE}/gpu-studio/fail/{JOB_CODE}", json={"error": str(exc)[:300]}, timeout=20)\\n'
+            '    except requests.RequestException: pass\\n'
+            '    raise\\n'
+            'finally:\\n'
+            '    _stop.set()\\n'
         )
         script_path = script_dir / f"{script_id}.py"
         script_path.write_text(script, encoding="utf-8")
@@ -191,6 +204,29 @@ def claim_gpu_script(job_code: str):
     item["status"] = "running"
     item["started_at"] = stamp()
     return {"script": source, "status": "running"}
+
+
+@app.post("/gpu-studio/heartbeat/{job_code}")
+def gpu_script_heartbeat(job_code: str):
+    item = gpu_studio_jobs.get(job_code)
+    if not item or item.get("expires_at", 0) < time.time():
+        raise HTTPException(404, "GPU job code is invalid or expired.")
+    if item["status"] != "running":
+        raise HTTPException(409, "GPU job is not running.")
+    item["last_seen"] = stamp()
+    return {"ok": True}
+
+
+@app.post("/gpu-studio/fail/{job_code}")
+def fail_gpu_script(job_code: str, req: FailRequest):
+    item = gpu_studio_jobs.get(job_code)
+    if not item:
+        raise HTTPException(404, "GPU job code is invalid or expired.")
+    if item["status"] not in ("prepared", "running"):
+        raise HTTPException(409, "GPU job is already finished.")
+    item["status"] = "failed"
+    item["error"] = req.error[:500]
+    return {"ok": True, "status": "failed"}
 
 
 @app.get("/gpu-studio/status/{job_code}")
