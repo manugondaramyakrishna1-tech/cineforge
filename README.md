@@ -41,3 +41,43 @@ On the CUDA host:
 5. Check `/runtime/diagnostics` for CUDA detection, then submit a short test job. The first request downloads model weights and may take time. A successful MP4 job is required before generation can be called verified.
 
 This is local inference on the machine running the CineForge API, not inference on the Android handset. The app remains the UI and sends jobs to that API. No separate worker process is required. Review the model card and license before deploying or distributing model weights. Availability of a compatible GPU and its operating cost are separate from CineForge software.
+
+
+## Single-container local AI video generation (GPU host)
+
+The `Dockerfile.gpu` runs the **CineForge API and CogVideoX-2B in the same process/container**. It does not require Agnes, a second worker service, Colab, or a separate bridge worker.
+
+### Hardware and model limits
+
+- Requires a Linux host with an NVIDIA GPU, working NVIDIA driver, and NVIDIA Container Toolkit.
+- CogVideoX-2B is a real text-to-video diffusion model. The official model documentation lists 720×480 output, 8 fps, and frame counts of `8N+1` up to 49 frames. GPU memory use depends on optimizations and hardware; detecting CUDA alone does not guarantee enough memory.
+- This is not a phone-side model: the Android app remains the client, while inference runs on the GPU machine.
+- Render's current Free Python service has no GPU, so this container must run on a compatible GPU host. Do not deploy `Dockerfile.gpu` as the ordinary Render Free Python service.
+- The local engine currently targets short clips (up to about 6 seconds) and fixed native model resolution. It does not promise YouTube Create speed or quality.
+
+### Build and run locally on a GPU machine
+
+Install Docker and NVIDIA Container Toolkit on the GPU host, then from the repository directory:
+
+```bash
+docker build -f Dockerfile.gpu -t cineforge-local-gpu .
+docker run --rm --gpus all \
+  -p 127.0.0.1:8000:8000 \
+  -v cineforge-data:/app/data \
+  -v cineforge-model-cache:/models/huggingface \
+  cineforge-local-gpu
+```
+
+The first model request downloads the model weights and can take a while. Check `/runtime/diagnostics` on the local API for CUDA device name and reported VRAM. Submit a short test generation and confirm a playable MP4 before treating the model as operational.
+
+**Security:** the API is not intended to be exposed directly to the public internet without HTTPS, authentication, request limits, and secure storage. The example binds to localhost only. Keep model cache and generated files on persistent volumes. Never put private tokens in the Android app.
+
+### Local provider settings
+
+The GPU image sets:
+
+- `CINEFORGE_RUNTIME=self_hosted`
+- `CINEFORGE_VIDEO_PROVIDER=local_cogvideox`
+- `CINEFORGE_MODEL_ID=THUDM/CogVideoX-2b`
+
+No Agnes key is needed for this local path. If you later return the API to Render Free, remove the local provider setting there; the service cannot perform CUDA inference.
