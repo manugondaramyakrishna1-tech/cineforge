@@ -406,6 +406,22 @@ def prompt_analysis(req: PromptAnalysisRequest):
         raise HTTPException(400, str(exc))
 
 
+@app.post("/model/evaluate")
+def evaluate_prompt_model():
+    """Run the local prompt-retrieval evaluation and return an in-app report."""
+    try:
+        from training_data.evaluate_model import evaluate
+        dataset_path = Path(__file__).resolve().parent / "training_data" / "cineforge_prompt_labels.json"
+        report = evaluate(dataset_path)
+        report["model"] = "CineForge local retrieval baseline"
+        report["model_type"] = "small-data example retrieval; not a neural model"
+        report["dataset_examples"] = len(report.get("predictions", []))
+        return report
+    except Exception as exc:
+        logger.exception("CineForge model evaluation failed")
+        raise HTTPException(500, f"Model evaluation failed: {str(exc)[:300]}")
+
+
 @app.post("/jobs",status_code=202)
 def create_job(req:JobRequest):
     prompt=req.prompt.strip()
