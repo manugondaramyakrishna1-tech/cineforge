@@ -64,6 +64,17 @@ def _read_completed_event(response, progress_callback=None):
                 else:
                     detail = str(decoded)
                 detail_text = str(detail)
+                quota_match = re.search(r"exceeded your zerogpu quota\\s*\\((\\d+)s requested vs\\.\\s*(\\d+)s left\\)\\.\\s*try again in\\s*([0-9:]+)", detail_text, re.IGNORECASE)
+                if quota_match:
+                    requested_s, remaining_s, retry_after = quota_match.groups()
+                    raise RuntimeError(
+                        f"ZeroGPU daily quota is insufficient: LTX-2.5 requested {requested_s}s, "
+                        f"but only {remaining_s}s remain. Hugging Face says to retry in {retry_after}. "
+                        "The official Space reserves at least 120 seconds per request on its current "
+                        "xlarge configuration. CineForge already requests a 1-second clip; the "
+                        "reservation is controlled by the hosted Space and cannot be reduced here. "
+                        "No video was generated. Wait for the provider's retry window."
+                    )
                 if "requested gpu duration" in detail_text.lower() and "maximum allowed" in detail_text.lower():
                     raise RuntimeError(
                         "Hugging Face ZeroGPU rejected this request because the Space estimates "
